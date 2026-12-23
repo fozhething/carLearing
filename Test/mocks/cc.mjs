@@ -22,7 +22,37 @@ export const __mock = {
   tweenManual: false,
   /** @type {Array<Tween>} */
   tweenQueue: [],
+  /** @type {Array<{comp:any, cb:Function, delay:number, elapsed:number, once:boolean}>} 组件定时器（scheduleOnce / schedule） */
+  timers: [],
   log: [],
+  /** 推进组件定时器（测试用）：dt 秒；返回本次触发的回调次数 */
+  advanceTime(dt = 0) {
+    let fired = 0;
+    const list = this.timers.slice();
+    for (const t of list) {
+      const comp = t.comp;
+      const alive = comp && comp._isValid !== false && comp.node && comp.node.isValid;
+      if (!alive) {
+        const i = this.timers.indexOf(t);
+        if (i >= 0) this.timers.splice(i, 1);
+        continue;
+      }
+      t.elapsed += dt;
+      if (t.elapsed >= t.delay) {
+        if (t.once) {
+          const i = this.timers.indexOf(t);
+          if (i >= 0) this.timers.splice(i, 1);
+          fired++;
+          t.cb.call(comp);
+        } else {
+          t.elapsed = t.elapsed - t.delay > 0 ? t.elapsed - t.delay : 0;
+          fired++;
+          t.cb.call(comp);
+        }
+      }
+    }
+    return fired;
+  },
   reset() {
     storageMap.clear();
     this.bundles.clear();
@@ -34,6 +64,7 @@ export const __mock = {
     this.cameraRay = { origin: { x: -5, y: 10, z: -10 }, direction: { x: 0.5, y: -0.5, z: 1 }, enabled: true };
     this.tweenManual = false;
     this.tweenQueue.length = 0;
+    this.timers.length = 0;
     this.log.length = 0;
     inputListeners.clear();
   },
@@ -227,10 +258,24 @@ export class Component {
   get isValid() { return this._isValid !== false && !!this.node && this.node.isValid; }
   getComponent(Type) { return this.node ? this.node.getComponent(Type) : null; }
   addComponent(Type) { return this.node ? this.node.addComponent(Type) : null; }
-  scheduleOnce(cb, delay = 0) { this._scheduled.push({ cb, delay, once: true, elapsed: 0 }); }
-  schedule(cb, interval = 0) { this._scheduled.push({ cb, delay: interval, once: false, elapsed: 0 }); }
-  unschedule(cb) { this._scheduled = this._scheduled.filter((t) => t.cb !== cb); }
-  unscheduleAllCallbacks() { this._scheduled.length = 0; }
+  scheduleOnce(cb, delay = 0) {
+    const timer = { comp: this, cb, delay: Math.max(0, delay || 0), elapsed: 0, once: true };
+    this._scheduled.push(timer);
+    __mock.timers.push(timer);
+  }
+  schedule(cb, interval = 0) {
+    const timer = { comp: this, cb, delay: Math.max(0, interval || 0), elapsed: 0, once: false };
+    this._scheduled.push(timer);
+    __mock.timers.push(timer);
+  }
+  unschedule(cb) {
+    this._scheduled = this._scheduled.filter((t) => t.cb !== cb);
+    __mock.timers = __mock.timers.filter((t) => !(t.comp === this && t.cb === cb));
+  }
+  unscheduleAllCallbacks() {
+    this._scheduled.length = 0;
+    __mock.timers = __mock.timers.filter((t) => t.comp !== this);
+  }
   onLoad() {}
   start() {}
   update() {}

@@ -15,6 +15,11 @@ export function resetMock(): void {
   (cc as any).PhysicsSystem.instance.reset();
 }
 
+/** 推进 mock 定时器（scheduleOnce / schedule） */
+export function advanceTime(dt = 0): number {
+  return getMock().advanceTime(dt);
+}
+
 function node(name: string, parent?: any, active = true): any {
   const n = new ccAny.Node(name);
   if (!active) n.active = false;

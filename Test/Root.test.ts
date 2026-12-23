@@ -1,0 +1,180 @@
+// Root：启动链（bundles → 配置 → UI → 角色 → 车 → 音频 → 首页），进度与失败提示
+import { test, beforeEach, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { AudioSource, find, Label, ProgressBar } from 'cc';
+import { AssetsManager } from '../assets/scripts/core/AssetsManager';
+import { AudioManager } from '../assets/scripts/core/AudioManager';
+import { ConfigLoader } from '../assets/scripts/core/ConfigLoader';
+import { EventManager } from '../assets/scripts/core/EventManager';
+import { Root } from '../assets/scripts/core/Root';
+import { UserData } from '../assets/scripts/core/UserData';
+import { GamePage } from '../assets/scripts/layers/GamePage';
+import { HomePage } from '../assets/scripts/layers/HomePage';
+import { LoadingLayer } from '../assets/scripts/layers/LoadingLayer';
+import { LayerType, UIID, ALL_UI_IDS } from '../assets/scripts/ui/GameUIConfig';
+import { LayerManager } from '../assets/scripts/ui/LayerManager';
+import {
+  flushPromises,
+  getMock,
+  installDefaultBundleLoader,
+  makeScene,
+  makeSmallLevel,
+  resetMock,
+  waitFor,
+} from './helpers';
+
+const origWarn = console.warn;
+const origError = console.error;
+let warns: any[] = [];
+let errors: any[] = [];
+
+function resetStatics() {
+  resetMock();
+  AssetsManager.resetForTest();
+  ConfigLoader.resetForTest();
+  AudioManager.resetForTest();
+  LayerManager.resetForTest();
+  UserData.resetForTest();
+  EventManager.clear();
+  GamePage.current = null;
+}
+
+function setupWithRoot(loaderOpts: Parameters<typeof installDefaultBundleLoader>[0] = {}) {
+  resetStatics();
+  installDefaultBundleLoader({ levels: [makeSmallLevel(1)], ...loaderOpts });
+  const scene = makeScene();
+  const sceneNode = scene.getChildByName('Scene');
+  const root = sceneNode.addComponent(Root) as Root;
+  return { scene, sceneNode, root };
+}
+
+beforeEach(() => {
+  warns = [];
+  errors = [];
+  console.warn = (...args: any[]) => warns.push(args);
+  console.error = (...args: any[]) => errors.push(args);
+});
+
+afterEach(() => {
+  console.warn = origWarn;
+  console.error = origError;
+});
+
+test('start：加载全部资源并进入 HomePage，隐藏加载层、播放 BGM', async () => {
+  const { sceneNode, root } = setupWithRoot();
+  root.start();
+  await waitFor(() => LayerManager.isOpen(UIID.HomePage), 3000);
+
+  // 加载层状态
+  const loadingNode = find('UI/BundleLoading');
+  assert.equal(loadingNode.active, false);
+  assert.ok(loadingNode.getComponent(LoadingLayer), 'BundleLoading 应挂有 LoadingLayer');
+  assert.equal(find('UI/BundleLoading/ProgressBar').getComponent(ProgressBar).progress, 1);
+  assert.equal(find('UI/BundleLoading/Text').getComponent(Label).string, '加载完成');
+
+  // 基础设施初始化
+  assert.equal(UserData.isLoaded, true);
+  assert.equal(ConfigLoader.isLoaded, true);
+  assert.equal(ConfigLoader.levelCount, 1);
+  assert.ok(ConfigLoader.getLevel(1));
+  const src: any = sceneNode.getComponent(AudioSource);
+  assert.ok(src, 'Scene 节点应添加 AudioSource');
+  assert.equal(src.loop, true);
+  assert.equal(src.playOnAwake, false);
+  assert.equal(src.playCalls, 1);
+  assert.equal(src.clip, AudioManager.getClip('bgm'));
+
+  // LayerManager 四层与首页
+  for (const name of ['LayerUI', 'LayerPopUp', 'LayerDialog', 'LayerNotify']) {
+    assert.ok(find('UI/' + name), `应存在 UI/${name}`);
+  }
+  const home = LayerManager.get(UIID.HomePage);
+  assert.ok(home instanceof HomePage);
+  assert.equal(home!.node.parent, LayerManager.getLayer(LayerType.UI));
+
+  // bundle 加载顺序
+  assert.deepEqual(getMock().loadBundleCalls.slice(0, 4), ['Audio', 'UI', 'CarColorsCharacter', 'CarColorsCars']);
+
+  // 各 bundle 预加载资源次数
+  const uiLoads = getMock().bundles.get('UI').loads.map((l: any) => l.path);
+  assert.deepEqual([...uiLoads].sort(), [...ALL_UI_IDS].sort());
+  assert.equal(getMock().bundles.get('CarColorsCars').loads.length, 4);
+  assert.equal(getMock().bundles.get('CarColorsCharacter').loads.length, 9);
+  const charPaths = getMock().bundles.get('CarColorsCharacter').loads.map((l: any) => l.path);
+  assert.ok(charPaths.indexOf('character_man') >= 0);
+  assert.ok(charPaths.indexOf('materials/blue') >= 0);
+  assert.ok(charPaths.indexOf('materials/brown') >= 0);
+  assert.deepEqual(
+    getMock().bundles.get('Audio').loads.map((l: any) => l.path).sort(),
+    ['bgm', 'button_ok']
+  );
+});
+
+test('start 幂等：重复调用不会重复加载/重复打开首页', async () => {
+  const { sceneNode, root } = setupWithRoot();
+  root.start();
+  await waitFor(() => LayerManager.isOpen(UIID.HomePage), 3000);
+  const src: any = sceneNode.getComponent(AudioSource);
+  const playBefore = src.playCalls;
+  const loadsBefore = getMock().loadBundleCalls.length;
+
+  root.start();
+  await flushPromises();
+  await flushPromises();
+
+  assert.equal(src.playCalls, playBefore);
+  assert.equal(getMock().loadBundleCalls.length, loadsBefore);
+  assert.equal(LayerManager.getLayer(LayerType.UI)!.children.length, 1);
+});
+
+test('bootstrapGame：进度 0→1 单调递增，文案覆盖资源包/关卡配置/UI/角色/车辆/音频', async () => {
+  const { root } = setupWithRoot();
+  const events: Array<[number, string]> = [];
+  await root.bootstrapGame((p: number, text: string) => events.push([p, text]));
+
+  assert.deepEqual(events[0], [0, '资源包 0/4']);
+  assert.deepEqual(events[events.length - 1], [1, '加载完成']);
+  for (let i = 1; i < events.length; i++) {
+    assert.ok(events[i][0] >= events[i - 1][0], `进度不应回退: ${events[i - 1][0]} -> ${events[i][0]}`);
+  }
+  for (const [p] of events) {
+    assert.ok(p >= 0 && p <= 1 && isFinite(p));
+  }
+  const texts = events.map((e) => e[1]);
+  for (const expected of [
+    '资源包 0/4',
+    '资源包 4/4',
+    '加载关卡配置',
+    '初始化 UI 0/9',
+    '初始化 UI 9/9',
+    '加载角色',
+    '加载车辆',
+    '加载音频',
+    '加载完成',
+  ]) {
+    assert.ok(texts.indexOf(expected) >= 0, `进度文案应包含「${expected}」，实际: ${texts.join(' | ')}`);
+  }
+
+  // 已完成后再次调用直接返回，不再回调
+  const before = events.length;
+  await root.bootstrapGame((p: number, text: string) => events.push([p, text]));
+  assert.equal(events.length, before);
+});
+
+test('资源加载失败：console.error、文案改为「资源加载失败」、toast 提示，不进入首页', async () => {
+  const { root } = setupWithRoot({ overrides: { 'resources:config/levels': { __error: 'boom' } } });
+  root.start();
+  const textNode = find('UI/BundleLoading/Text');
+  await waitFor(() => textNode.getComponent(Label).string === '资源加载失败', 3000);
+
+  assert.ok(errors.length >= 1, '应 console.error 输出错误');
+  assert.equal(find('UI/BundleLoading').active, true, '加载层保持显示');
+  assert.equal(LayerManager.isOpen(UIID.HomePage), false);
+  assert.equal(GamePage.current, null);
+
+  const toastSys = find('UI/ToastSysterm');
+  const toastTexts = toastSys.children
+    .filter((c: any) => c.active)
+    .map((c: any) => c.getChildByPath('bg/Label').getComponent(Label).string);
+  assert.ok(toastTexts.indexOf('资源加载失败，请重启') >= 0, `实际 toast: ${toastTexts.join(',')}`);
+});

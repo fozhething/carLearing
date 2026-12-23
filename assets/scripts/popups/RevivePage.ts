@@ -1,0 +1,41 @@
+// 复活弹窗：看广告复活；关闭则进入失败弹窗
+import { _decorator } from 'cc';
+import { UserData } from '../core/UserData';
+import { GamePage } from '../layers/GamePage';
+import { PlatformManager } from '../platform/PlatformManager';
+import { BaseComp } from '../ui/BaseComp';
+import { LayerManager } from '../ui/LayerManager';
+import { UIID } from '../ui/GameUIConfig';
+
+const { ccclass } = _decorator;
+
+@ccclass('RevivePage')
+export class RevivePage extends BaseComp {
+  private _levelId = 0;
+
+  onAdded(params?: { levelId?: number }): void {
+    this._levelId = params && typeof params.levelId === 'number' ? params.levelId : 0;
+    this.bindClick('btn_bg2', this.reviveClick);
+    this.bindClick('btn_close', this.closeClick);
+  }
+
+  private reviveClick(): void {
+    PlatformManager.instance.showVideoAd(
+      () => {
+        const gp = GamePage.current;
+        if (gp && gp.reviveFromFail()) {
+          this.closeSelf();
+        }
+      },
+      () => {
+        this.toast('视频播放未完成！');
+      }
+    );
+  }
+
+  private closeClick(): void {
+    const levelId = (GamePage.current && GamePage.current.getLevelId()) || this._levelId || UserData.data.level;
+    this.closeSelf();
+    LayerManager.open(UIID.FailPage, { levelId });
+  }
+}
