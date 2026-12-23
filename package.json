@@ -8,7 +8,7 @@
   "_storeId": "5b28a628504165174b29d83d48e736df",
   "private": true,
   "scripts": {
-    "test": "node --import ./Test/register.mjs --test Test/LevelData.test.ts Test/ConfigLoader.test.ts Test/EventManager.test.ts Test/StorageManager.test.ts Test/UserData.test.ts Test/AssetsManager.test.ts Test/AudioManager.test.ts Test/PlatformManager.test.ts Test/AnalyticsMock.test.ts",
+    "test": "node --import ./Test/register.mjs --test Test/LevelData.test.ts Test/ConfigLoader.test.ts Test/EventManager.test.ts Test/StorageManager.test.ts Test/UserData.test.ts Test/AssetsManager.test.ts Test/AudioManager.test.ts Test/PlatformManager.test.ts Test/AnalyticsMock.test.ts Test/GameRules.test.ts Test/GameModel.test.ts",
     "validate-levels": "node tools/validate-levels.mjs"
   },
   "devDependencies": {

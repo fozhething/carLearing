@@ -1,0 +1,651 @@
+// 纯 TS 规则状态机（禁止 import 'cc'）：只维护数据与事件，不碰节点/动画/文件
+import { EventManager } from '../core/EventManager';
+import { GameEvent } from '../core/GameEvents';
+import { CAR_SPECS } from './CarSpecs';
+import { PARKING_COUNT, PARKING_UNLOCK, ROAD_BOUNDS } from './GameConstants';
+import {
+  CarColor,
+  CarConfig,
+  CarStateName,
+  CarType,
+  GarageCarConfig,
+  GarageConfig,
+  LevelConfig,
+  ParkingSlotState,
+  ParkingUnlockType,
+} from './GameTypes';
+import { carForward, garageForward, normalizeDeg, rayToBounds, rayVsObb, shuffleInPlace } from './GameRules';
+
+export type ModelStatus = 'idle' | 'playing' | 'win' | 'fail';
+
+export interface CarState {
+  id: string; // 自由车 'c0'..'cN'；车库车 'g{garageIndex}_{carIndex}'
+  type: CarType;
+  color: CarColor;
+  x: number;
+  z: number;
+  rotY: number;
+  state: CarStateName;
+  garageId: string | null; // 车库车所属车库 id，否则 null
+  parkingIndex: number; // -1 或 0..7
+  roleNum: number; // 已上车人数
+  capacity: number; // 由 CAR_SPECS 得
+}
+
+export interface GarageState {
+  id: string; // 'g0'..
+  x: number;
+  z: number;
+  rotY: number;
+  queue: GarageCarConfig[]; // 剩余待出车（不含已出车）
+  total: number; // 初始数量
+  remaining: number; // = queue.length（展示用）
+  busy: boolean; // 正在演出出车，等待 finishDispense
+}
+
+export interface ParkingState {
+  index: number;
+  unlock: ParkingUnlockType;
+  state: ParkingSlotState;
+  carId: string | null;
+  carPending: boolean; // 已预留（车正在开过来/直升机投放中）
+}
+
+export type CarTapResult =
+  | { kind: 'ignored' }
+  | { kind: 'blocked'; carId: string; hitCarId?: string; pushDistance: number }
+  | { kind: 'no-parking'; carId: string }
+  | { kind: 'move'; carId: string; slotIndex: number };
+
+export type BoardingResult =
+  | { kind: 'none' }
+  | { kind: 'wait' }
+  | { kind: 'boarded'; carId: string; roleNum: number; capacity: number; full: boolean }
+  | { kind: 'fail'; reason: string };
+
+const OBSTACLE_STATES: CarStateName[] = ['board', 'garage', 'dispensing'];
+const GARAGE_RAY_MAX_DISTANCE = 100;
+
+export class GameModel {
+  private _rng: () => number;
+  private _levelId = 0;
+  private _status: ModelStatus = 'idle';
+  private _isPaused = false;
+  private _isSettled = false;
+  private _cars: CarState[] = [];
+  private _carMap: Map<string, CarState> = new Map();
+  private _garages: GarageState[] = [];
+  private _parkings: ParkingState[] = [];
+  private _roleQueue: CarColor[] = [];
+
+  constructor(opts?: { rng?: () => number }) {
+    this._rng = opts && typeof opts.rng === 'function' ? opts.rng : Math.random;
+  }
+
+  get levelId(): number {
+    return this._levelId;
+  }
+  get status(): ModelStatus {
+    return this._status;
+  }
+  get isPaused(): boolean {
+    return this._isPaused;
+  }
+  get isSettled(): boolean {
+    return this._isSettled;
+  }
+  get cars(): CarState[] {
+    return this._cars;
+  }
+  get garages(): GarageState[] {
+    return this._garages;
+  }
+  get parkings(): ParkingState[] {
+    return this._parkings;
+  }
+  get roleQueue(): CarColor[] {
+    return this._roleQueue;
+  }
+
+  getCar(id: string): CarState | undefined {
+    return this._carMap.get(id);
+  }
+
+  getParkingSlotOfCar(id: string): number {
+    const car = this._carMap.get(id);
+    if (!car) return -1;
+    return car.parkingIndex >= 0 ? car.parkingIndex : -1;
+  }
+
+  // -------------------------------------------------------------------------
+  // 初始化
+  // -------------------------------------------------------------------------
+  initLevel(config: LevelConfig): void {
+    this._cars = [];
+    this._carMap.clear();
+    this._garages = [];
+    this._parkings = [];
+    this._roleQueue = [];
+    this._levelId = config.levelId;
+    this._status = 'playing';
+    this._isPaused = false;
+    this._isSettled = false;
+
+    // 自由车 c0..cN
+    const seatColors: CarColor[] = [];
+    for (let i = 0; i < config.cars.length; i++) {
+      const c: CarConfig = config.cars[i];
+      const capacity = CAR_SPECS[c.type].seats;
+      this._addCar({
+        id: `c${i}`,
+        type: c.type,
+        color: c.color,
+        x: c.x,
+        z: c.z,
+        rotY: c.rotY,
+        state: 'board',
+        garageId: null,
+        parkingIndex: -1,
+        roleNum: 0,
+        capacity,
+      });
+      for (let k = 0; k < capacity; k++) seatColors.push(c.color);
+    }
+
+    // 车库 g0.. 及车库内车 g{i}_{j}
+    for (let gi = 0; gi < config.garages.length; gi++) {
+      const g: GarageConfig = config.garages[gi];
+      const id = `g${gi}`;
+      const queue: GarageCarConfig[] = g.cars.slice();
+      this._garages.push({
+        id,
+        x: g.x,
+        z: g.z,
+        rotY: g.rotY,
+        queue,
+        total: queue.length,
+        remaining: queue.length,
+        busy: false,
+      });
+      for (let ci = 0; ci < g.cars.length; ci++) {
+        const gc = g.cars[ci];
+        const capacity = CAR_SPECS[gc.type].seats;
+        this._addCar({
+          id: `${id}_${ci}`,
+          type: gc.type,
+          color: gc.color,
+          x: g.x,
+          z: g.z,
+          rotY: g.rotY,
+          state: 'garage',
+          garageId: id,
+          parkingIndex: -1,
+          roleNum: 0,
+          capacity,
+        });
+        for (let k = 0; k < capacity; k++) seatColors.push(gc.color);
+      }
+    }
+
+    // 车位 0..7：0..3 免费空位，4..7 锁定
+    for (let i = 0; i < PARKING_COUNT; i++) {
+      this._parkings.push({
+        index: i,
+        unlock: PARKING_UNLOCK[i],
+        state: i < 4 ? 'empty' : 'locked',
+        carId: null,
+        carPending: false,
+      });
+    }
+
+    // 乘客队列：按座位颜色序列倒序（最后一个座位的颜色最先到上车点）
+    this._roleQueue = seatColors.slice().reverse();
+
+    EventManager.emit(GameEvent.LEVEL_INIT_DONE, {
+      levelId: this._levelId,
+      totalCars: this._cars.length,
+      totalSeats: this._roleQueue.length,
+    });
+  }
+
+  private _addCar(car: CarState): void {
+    this._cars.push(car);
+    this._carMap.set(car.id, car);
+  }
+
+  setPaused(paused: boolean): void {
+    this._isPaused = !!paused;
+  }
+
+  private _canOperate(): boolean {
+    return this._status === 'playing' && !this._isPaused && !this._isSettled;
+  }
+
+  // -------------------------------------------------------------------------
+  // 点车挪车
+  // -------------------------------------------------------------------------
+  handleCarTap(carId: string): CarTapResult {
+    if (!this._canOperate()) return { kind: 'ignored' };
+    const car = this._carMap.get(carId);
+    if (!car || car.state !== 'board') return { kind: 'ignored' };
+
+    const spec = CAR_SPECS[car.type];
+    const fwd = carForward(car.rotY);
+    const tRoad = rayToBounds(car.x, car.z, fwd.x, fwd.z, ROAD_BOUNDS);
+
+    let hitCarId: string | undefined;
+    let tCar: number | null = null;
+    for (let i = 0; i < this._cars.length; i++) {
+      const o = this._cars[i];
+      if (o.id === car.id) continue;
+      if (OBSTACLE_STATES.indexOf(o.state) < 0) continue;
+      const os = CAR_SPECS[o.type];
+      const t = rayVsObb(car.x, car.z, fwd.x, fwd.z, {
+        x: o.x,
+        z: o.z,
+        halfWidth: os.halfWidth,
+        halfLen: os.halfLen,
+        rotY: o.rotY,
+        colliderCenterZ: os.colliderCenterZ,
+      });
+      if (t !== null && t >= 0 && (tCar === null || t < tCar)) {
+        tCar = t;
+        hitCarId = o.id;
+      }
+    }
+
+    if (tCar !== null && tCar < tRoad) {
+      const pushDistance = Math.max(0, tCar - spec.halfLen);
+      EventManager.emit(GameEvent.CAR_MOVE_BLOCKED, { carId, hitCarId, pushDistance });
+      return { kind: 'blocked', carId, hitCarId, pushDistance };
+    }
+
+    let slotIndex = -1;
+    for (let i = 0; i < this._parkings.length; i++) {
+      if (this._parkings[i].state === 'empty') {
+        slotIndex = i;
+        break;
+      }
+    }
+    if (slotIndex < 0) return { kind: 'no-parking', carId };
+
+    const parking = this._parkings[slotIndex];
+    parking.state = 'inuse';
+    parking.carId = carId;
+    parking.carPending = true;
+    car.state = 'moving';
+    car.parkingIndex = slotIndex;
+    EventManager.emit(GameEvent.CAR_MOVE_START, { carId, slotIndex });
+    return { kind: 'move', carId, slotIndex };
+  }
+
+  finishCarMove(carId: string): boolean {
+    const car = this._carMap.get(carId);
+    if (!car || car.state !== 'moving') return false;
+    if (car.parkingIndex < 0 || car.parkingIndex >= this._parkings.length) return false;
+    const parking = this._parkings[car.parkingIndex];
+    if (!parking || parking.carId !== carId) return false;
+    car.state = 'parked';
+    parking.carPending = false;
+    EventManager.emit(GameEvent.CAR_PARKED, { carId, slotIndex: parking.index });
+    return true;
+  }
+
+  // -------------------------------------------------------------------------
+  // 车库出车
+  // -------------------------------------------------------------------------
+  tick(_dt: number): void {
+    if (!this._canOperate()) return;
+    for (let gi = 0; gi < this._garages.length; gi++) {
+      const garage = this._garages[gi];
+      if (garage.busy || garage.queue.length === 0) continue;
+      const gDir = garageForward(garage.rotY);
+      let blocked = false;
+      for (let i = 0; i < this._cars.length; i++) {
+        const o = this._cars[i];
+        if (o.garageId === garage.id) continue;
+        if (OBSTACLE_STATES.indexOf(o.state) < 0) continue;
+        const os = CAR_SPECS[o.type];
+        const t = rayVsObb(garage.x, garage.z, gDir.x, gDir.z, {
+          x: o.x,
+          z: o.z,
+          halfWidth: os.halfWidth,
+          halfLen: os.halfLen,
+          rotY: o.rotY,
+          colliderCenterZ: os.colliderCenterZ,
+        });
+        if (t !== null && t >= 0 && t <= GARAGE_RAY_MAX_DISTANCE) {
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) continue;
+
+      const carIndex = garage.total - garage.queue.length;
+      const next = garage.queue.shift() as GarageCarConfig;
+      garage.remaining = garage.queue.length;
+      garage.busy = true;
+      const carId = `${garage.id}_${carIndex}`;
+      const tx = garage.x + gDir.x * 7;
+      const tz = garage.z + gDir.z * 7;
+      const rotY = normalizeDeg(garage.rotY + 180);
+      const capacity = CAR_SPECS[next.type].seats;
+      let car = this._carMap.get(carId);
+      if (car) {
+        car.state = 'dispensing';
+        car.x = tx;
+        car.z = tz;
+        car.rotY = rotY;
+        car.parkingIndex = -1;
+      } else {
+        // 配置异常时的兜底：补建车辆
+        car = {
+          id: carId,
+          type: next.type,
+          color: next.color,
+          x: tx,
+          z: tz,
+          rotY,
+          state: 'dispensing',
+          garageId: garage.id,
+          parkingIndex: -1,
+          roleNum: 0,
+          capacity,
+        };
+        this._addCar(car);
+      }
+      EventManager.emit(GameEvent.GARAGE_DISPENSED, {
+        garageId: garage.id,
+        carId,
+        car: { type: next.type, color: next.color },
+        remaining: garage.remaining,
+      });
+    }
+  }
+
+  finishDispense(carId: string): boolean {
+    const car = this._carMap.get(carId);
+    if (!car || car.state !== 'dispensing') return false;
+    car.state = 'board';
+    let garage: GarageState | undefined;
+    for (let i = 0; i < this._garages.length; i++) {
+      if (this._garages[i].id === car.garageId) {
+        garage = this._garages[i];
+        break;
+      }
+    }
+    if (garage) {
+      garage.busy = false;
+      if (garage.remaining === 0) {
+        EventManager.emit(GameEvent.GARAGE_EMPTY, { garageId: garage.id });
+      }
+    }
+    return true;
+  }
+
+  // -------------------------------------------------------------------------
+  // 乘客上车 / 满车离场
+  // -------------------------------------------------------------------------
+  processBoarding(): BoardingResult {
+    if (!this._canOperate()) return { kind: 'none' };
+    if (this._roleQueue.length === 0) return { kind: 'none' };
+    const frontColor = this._roleQueue[0];
+
+    // 候选：已停车（parked）、同色、未坐满
+    let best: CarState | null = null;
+    // 优先 roleNum > 0 的部分载客车；同类取 parkingIndex 最小者
+    let bestPartial: CarState | null = null;
+    for (let i = 0; i < this._cars.length; i++) {
+      const c = this._cars[i];
+      if (c.state !== 'parked') continue;
+      if (c.color !== frontColor) continue;
+      if (c.roleNum >= c.capacity) continue;
+      if (c.roleNum > 0) {
+        if (!bestPartial || c.parkingIndex < bestPartial.parkingIndex) bestPartial = c;
+      } else if (!best || c.parkingIndex < best.parkingIndex) {
+        best = c;
+      }
+    }
+    const target = bestPartial || best;
+    if (!target) {
+      let hasEmpty = false;
+      for (let i = 0; i < this._parkings.length; i++) {
+        if (this._parkings[i].state === 'empty') {
+          hasEmpty = true;
+          break;
+        }
+      }
+      if (!hasEmpty) {
+        const reason = 'no-car-no-slot';
+        this.settleFail(reason);
+        return { kind: 'fail', reason };
+      }
+      return { kind: 'wait' };
+    }
+
+    target.roleNum += 1;
+    this._roleQueue.shift();
+    const full = target.roleNum >= target.capacity;
+    EventManager.emit(GameEvent.ROLE_BOARDED, {
+      carId: target.id,
+      parkingIndex: target.parkingIndex,
+      color: frontColor,
+      roleNum: target.roleNum,
+      capacity: target.capacity,
+      full,
+    });
+
+    if (full) {
+      const slotIndex = target.parkingIndex;
+      target.state = 'exiting';
+      target.parkingIndex = -1;
+      const parking = this._parkings[slotIndex];
+      const nextState: ParkingSlotState = slotIndex === 7 ? 'locked' : 'empty';
+      if (parking) {
+        parking.state = nextState;
+        parking.carId = null;
+        parking.carPending = false;
+      }
+      EventManager.emit(GameEvent.PARKING_FREED, { index: slotIndex, state: nextState, vip: slotIndex === 7 });
+      EventManager.emit(GameEvent.CAR_FULL, { carId: target.id, parkingIndex: slotIndex });
+    }
+
+    return { kind: 'boarded', carId: target.id, roleNum: target.roleNum, capacity: target.capacity, full };
+  }
+
+  finishCarExit(carId: string): boolean {
+    const car = this._carMap.get(carId);
+    if (!car || car.state !== 'exiting') return false;
+    car.state = 'gone';
+    EventManager.emit(GameEvent.CAR_EXITED, { carId });
+    this._checkWin();
+    return true;
+  }
+
+  private _checkWin(): void {
+    let allGone = true;
+    for (let i = 0; i < this._cars.length; i++) {
+      if (this._cars[i].state !== 'gone') {
+        allGone = false;
+        break;
+      }
+    }
+    if (!allGone) return;
+    if (this._roleQueue.length === 0) {
+      this._status = 'win';
+      this.settleWin();
+    } else {
+      this.settleFail('no-car');
+    }
+  }
+
+  settleWin(): { levelId: number } | null {
+    if (this._isSettled || this._status !== 'win') return null;
+    this._isSettled = true;
+    EventManager.emit(GameEvent.LEVEL_WIN, { levelId: this._levelId });
+    return { levelId: this._levelId };
+  }
+
+  settleFail(reason: string): boolean {
+    if (this._status !== 'playing' || this._isSettled) return false;
+    this._status = 'fail';
+    EventManager.emit(GameEvent.LEVEL_FAIL, { levelId: this._levelId, reason });
+    return true;
+  }
+
+  revive(): boolean {
+    if (this._status !== 'fail') return false;
+    this._status = 'playing';
+    this._isPaused = false;
+    this.sortRoleQueue();
+    EventManager.emit(GameEvent.LEVEL_REVIVE, { levelId: this._levelId });
+    return true;
+  }
+
+  // -------------------------------------------------------------------------
+  // 车位解锁
+  // -------------------------------------------------------------------------
+  unlockParking(index: number, method: 'share' | 'ad'): boolean {
+    if (index < 4 || index > 6) return false;
+    const p = this._parkings[index];
+    if (!p || p.state !== 'locked') return false;
+    if (index === 4 && method !== 'share') return false;
+    if ((index === 5 || index === 6) && method !== 'ad') return false;
+    p.state = 'empty';
+    EventManager.emit(GameEvent.PARKING_UNLOCKED, { index, method });
+    return true;
+  }
+
+  // -------------------------------------------------------------------------
+  // 道具：刷新 / 排序 / 直升机
+  // -------------------------------------------------------------------------
+  refreshCarColors(): Array<{ carId: string; color: CarColor }> {
+    const changes: Array<{ carId: string; color: CarColor }> = [];
+    const groups: Record<string, CarState[]> = {};
+    const typeOrder: string[] = [];
+    for (let i = 0; i < this._cars.length; i++) {
+      const c = this._cars[i];
+      if (c.state !== 'board') continue;
+      if (!groups[c.type]) {
+        groups[c.type] = [];
+        typeOrder.push(c.type);
+      }
+      groups[c.type].push(c);
+    }
+    for (let gi = 0; gi < typeOrder.length; gi++) {
+      const group = groups[typeOrder[gi]];
+      if (group.length < 2) continue;
+      const colors: CarColor[] = group.map((c) => c.color);
+      const shuffled = colors.slice();
+      shuffleInPlace(shuffled, this._rng);
+      for (let i = 0; i < group.length; i++) {
+        if (group[i].color !== shuffled[i]) {
+          group[i].color = shuffled[i];
+          changes.push({ carId: group[i].id, color: shuffled[i] });
+        }
+      }
+    }
+    if (changes.length > 0) {
+      EventManager.emit(GameEvent.CAR_COLOR_REFRESHED, { changes });
+    }
+    return changes;
+  }
+
+  sortRoleQueue(): void {
+    // 按车位索引 7→0 收集“已停车且未坐满”的车的剩余座位颜色
+    const demand: CarColor[] = [];
+    for (let i = this._parkings.length - 1; i >= 0; i--) {
+      const p = this._parkings[i];
+      if (!p || p.state !== 'inuse' || !p.carId) continue;
+      const car = this._carMap.get(p.carId);
+      if (!car || car.state !== 'parked' || car.roleNum >= car.capacity) continue;
+      const need = car.capacity - car.roleNum;
+      for (let k = 0; k < need; k++) demand.push(car.color);
+    }
+
+    const counts: Record<string, number> = {};
+    for (let i = 0; i < this._roleQueue.length; i++) {
+      const c = this._roleQueue[i];
+      counts[c] = (counts[c] || 0) + 1;
+    }
+
+    // demand 有效部分：每种颜色最多取当前队列中实际存在的数量
+    const effectiveDemand: CarColor[] = [];
+    for (let i = 0; i < demand.length; i++) {
+      const c = demand[i];
+      if ((counts[c] || 0) > 0) {
+        effectiveDemand.push(c);
+        counts[c] -= 1;
+      }
+    }
+    // 剩余颜色保持原相对顺序
+    const rest: CarColor[] = [];
+    for (let i = 0; i < this._roleQueue.length; i++) {
+      const c = this._roleQueue[i];
+      if ((counts[c] || 0) > 0) {
+        rest.push(c);
+        counts[c] -= 1;
+      }
+    }
+    this._roleQueue = effectiveDemand.concat(rest);
+    EventManager.emit(GameEvent.ROLE_QUEUE_CHANGED, { queue: this._roleQueue.slice() });
+  }
+
+  canUseHelicopter(): boolean {
+    return this._parkings.length > 7 && this._parkings[7].state === 'locked';
+  }
+
+  startHelicopter(carId: string): boolean {
+    if (!this._canOperate()) return false;
+    if (!this.canUseHelicopter()) return false;
+    const car = this._carMap.get(carId);
+    if (!car) return false;
+    if (car.state !== 'board' && car.state !== 'parked') return false;
+
+    const oldIdx = car.parkingIndex;
+    if (oldIdx >= 0 && oldIdx <= 6) {
+      const oldParking = this._parkings[oldIdx];
+      if (oldParking && oldParking.carId === carId) {
+        oldParking.state = 'empty';
+        oldParking.carId = null;
+        oldParking.carPending = false;
+        EventManager.emit(GameEvent.PARKING_FREED, { index: oldIdx, state: 'empty', vip: false });
+      }
+    }
+
+    const vip = this._parkings[7];
+    vip.unlock = 'vip';
+    vip.state = 'inuse';
+    vip.carId = carId;
+    vip.carPending = true;
+    car.state = 'moving';
+    car.parkingIndex = 7;
+    EventManager.emit(GameEvent.CAR_HELICOPTER_START, { carId, slotIndex: 7 });
+    return true;
+  }
+
+  // -------------------------------------------------------------------------
+  // GM
+  // -------------------------------------------------------------------------
+  forceComplete(): void {
+    for (let i = 0; i < this._cars.length; i++) {
+      const c = this._cars[i];
+      c.state = 'gone';
+      c.parkingIndex = -1;
+    }
+    for (let i = 0; i < this._garages.length; i++) {
+      const g = this._garages[i];
+      g.queue = [];
+      g.remaining = 0;
+      g.busy = false;
+    }
+    this._roleQueue = [];
+    for (let i = 0; i < this._parkings.length; i++) {
+      const p = this._parkings[i];
+      p.carId = null;
+      p.carPending = false;
+      if (p.state === 'inuse') p.state = p.index === 7 ? 'locked' : 'empty';
+    }
+    this._status = 'win';
+  }
+}
