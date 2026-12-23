@@ -1,0 +1,196 @@
+// CarView：颜色网格切换、场上/停车视觉、抖动、路点移动、离场、乘客入座
+import { test, beforeEach, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { find, instantiate, Node, SkeletalAnimation, Vec3 } from 'cc';
+import { AssetsManager } from '../assets/scripts/core/AssetsManager';
+import { CarView } from '../assets/scripts/game/CarView';
+import { CAR_SPECS } from '../assets/scripts/game/CarSpecs';
+import { CarState } from '../assets/scripts/game/GameModel';
+import { CarColor, CarType } from '../assets/scripts/game/GameTypes';
+import { RoleView } from '../assets/scripts/game/RoleView';
+import {
+  flushPromises,
+  getMock,
+  installDefaultBundleLoader,
+  makeScene,
+  resetMock,
+} from './helpers';
+
+const origWarn = console.warn;
+
+beforeEach(() => {
+  resetMock();
+  AssetsManager.resetForTest();
+  RoleView.resetForTest();
+  console.warn = () => {};
+  installDefaultBundleLoader();
+  makeScene();
+});
+
+afterEach(() => {
+  console.warn = origWarn;
+});
+
+function state(id: string, type: CarType, color: CarColor): CarState {
+  return {
+    id,
+    type,
+    color,
+    x: 0,
+    z: 0,
+    rotY: 0,
+    state: 'board',
+    garageId: null,
+    parkingIndex: -1,
+    roleNum: 0,
+    capacity: CAR_SPECS[type].seats,
+  };
+}
+
+async function makeCar(type: CarType, color: CarColor, id = 'c0'): Promise<{ node: Node; view: CarView }> {
+  const prefab = await AssetsManager.loadPrefab('CarColorsCars', type);
+  const node = instantiate(prefab) as Node;
+  const view = node.addComponent(CarView);
+  view.init(state(id, type, color));
+  return { node, view };
+}
+
+function approx(a: number, b: number, eps = 1e-5) {
+  assert.ok(Math.abs(a - b) <= eps, `期望 ${b}，实际 ${a}`);
+}
+
+test('init：按颜色名激活唯一网格（其余隐藏），所有 top 保持 active，arrow 显示、scale=1', async () => {
+  const { node, view } = await makeCar('Sedan', 'Blue');
+  const meshs = node.getChildByName('Meshs')!;
+  for (const child of meshs.children) {
+    assert.equal(child.active, child.name === 'Blue', `${child.name} active 应为 ${child.name === 'Blue'}`);
+    assert.equal(child.children[0].name, 'top');
+    assert.equal(child.children[0].active, true);
+  }
+  assert.equal(node.getChildByName('arrow')!.active, true);
+  assert.equal(node.scale.x, 1);
+  assert.equal(node.scale.y, 1);
+  assert.equal(view.carId, 'c0');
+  assert.equal(view.color, 'Blue');
+  assert.equal(view.getCapacity(), 4);
+});
+
+test('getCapacity 与 CAR_SPECS 一致：Sedan 4 / Minivan 6 / Bus 10', async () => {
+  const sedan = await makeCar('Sedan', 'Blue');
+  const minivan = await makeCar('Minivan', 'Red');
+  const bus = await makeCar('Bus', 'Yellow');
+  assert.equal(sedan.view.getCapacity(), CAR_SPECS.Sedan.seats);
+  assert.equal(minivan.view.getCapacity(), CAR_SPECS.Minivan.seats);
+  assert.equal(bus.view.getCapacity(), CAR_SPECS.Bus.seats);
+  assert.equal(sedan.view.getSeatNode(3)!.name, 'Cube-003');
+  assert.equal(bus.view.getSeatNode(9)!.name, 'Cube-009');
+  assert.equal(sedan.view.getSeatNode(99), null);
+});
+
+test('setColor：切色只激活目标颜色；停车状态切色保持 top 隐藏；setBoardVisual/setParkedVisual 切换视觉', async () => {
+  const { node, view } = await makeCar('Sedan', 'Blue');
+  view.setColor('Red');
+  const meshs = node.getChildByName('Meshs')!;
+  assert.equal(meshs.getChildByName('Red')!.active, true);
+  assert.equal(meshs.getChildByName('Blue')!.active, false);
+  assert.equal(meshs.getChildByName('Red')!.children[0].active, true);
+  assert.equal(view.color, 'Red');
+
+  view.setParkedVisual();
+  assert.equal(node.getChildByName('arrow')!.active, false);
+  assert.equal(meshs.getChildByName('Red')!.children[0].active, false);
+  approx(node.scale.x, 1.15);
+  assert.equal(view.isParkedVisual, true);
+
+  // 停车状态下切色：新颜色 top 也应隐藏
+  view.setColor('Green');
+  assert.equal(meshs.getChildByName('Green')!.active, true);
+  assert.equal(meshs.getChildByName('Green')!.children[0].active, false);
+  assert.equal(meshs.getChildByName('Red')!.active, false);
+
+  view.setBoardVisual();
+  assert.equal(node.getChildByName('arrow')!.active, true);
+  assert.equal(meshs.getChildByName('Green')!.children[0].active, true);
+  assert.equal(node.scale.x, 1);
+  assert.equal(view.isParkedVisual, false);
+});
+
+test('playBlocked：前冲后回到原位，不改变最终位置与缩放', async () => {
+  const { node, view } = await makeCar('Sedan', 'Blue');
+  node.setPosition(2, 0, 3);
+  node.setRotationFromEuler(0, 90, 0);
+  assert.doesNotThrow(() => view.playBlocked(0.5));
+  const p = node.getPosition();
+  approx(p.x, 2);
+  approx(p.z, 3);
+  assert.equal(node.scale.x, 1);
+
+  // 受控模式下确认动画被创建并产生中间位移
+  getMock().tweenManual = true;
+  view.playBlocked(0); // 小于 0.15 时按 0.15 计算
+  assert.equal(getMock().tweenQueue.length, 1);
+  getMock().flushTweens();
+  const p2 = node.getPosition();
+  approx(p2.x, 2);
+  approx(p2.z, 3);
+});
+
+test('playMove：按路点移动世界坐标，结束后回调', async () => {
+  const { node, view } = await makeCar('Sedan', 'Blue');
+  const points = [new Vec3(1, 0.1, 2), new Vec3(3, 0.1, 4), new Vec3(5, 0.1, -1)];
+  let done = 0;
+  view.playMove(points, () => done++);
+  assert.equal(done, 1);
+  const wp = node.getWorldPosition();
+  approx(wp.x, 5);
+  approx(wp.z, -1);
+
+  // 空路点直接回调
+  let emptyDone = 0;
+  view.playMove([], () => emptyDone++);
+  assert.equal(emptyDone, 1);
+});
+
+test('playExit：开往道路右侧终点并回调', async () => {
+  const { node, view } = await makeCar('Sedan', 'Blue');
+  const target = find('Scene/grounds/physicRoodTop/rightPoint')!.getWorldPosition();
+  let done = 0;
+  view.playExit(() => done++);
+  assert.equal(done, 1);
+  const wp = node.getWorldPosition();
+  approx(wp.x, target.x);
+  approx(wp.z, target.z);
+});
+
+test('addPassenger：角色挂到正确座位、复位旋转、播放坐下动画、缩放 0.9 并回调', async () => {
+  const { node, view } = await makeCar('Bus', 'Blue');
+  await RoleView.preloadMaterials();
+  const rolePrefab = await AssetsManager.loadPrefab('CarColorsCharacter', 'character_man');
+  const roleNode = instantiate(rolePrefab) as Node;
+  roleNode.addComponent(SkeletalAnimation);
+  const roleView = roleNode.addComponent(RoleView);
+  roleView.init('Blue');
+  roleView.playWalk();
+  roleNode.setRotationFromEuler(0, 45, 0);
+  await flushPromises();
+
+  let done = 0;
+  view.addPassenger(roleNode, 2, () => done++);
+  const seat = node.getChildByName('Seets')!.children[2];
+  assert.equal(roleNode.parent, seat);
+  assert.equal(done, 1);
+  assert.equal(roleView.status, 'sit');
+  const anim: any = roleNode.getComponent(SkeletalAnimation);
+  assert.ok(['SitLaughing', 'SitTalking'].indexOf(anim.current) >= 0);
+  approx(roleNode.getPosition().z, -0.1);
+  approx(roleNode.scale.x, 0.9);
+  approx(roleNode.eulerAngles.y, 0);
+
+  // 座位不存在 / 角色为空时直接回调
+  let d2 = 0;
+  view.addPassenger(null, 0, () => d2++);
+  assert.equal(d2, 1);
+  let d3 = 0;
+  view.addPassenger(roleNode, 99, () => d3++);
+  assert.equal(d3, 1);
+});

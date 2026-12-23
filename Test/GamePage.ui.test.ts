@@ -16,6 +16,7 @@ import { LayerType, UIID } from '../assets/scripts/ui/GameUIConfig';
 import {
   captureLog,
   flushPromises,
+  getMock,
   installDefaultBundleLoader,
   makeScene,
   makeSmallLevel,
@@ -394,16 +395,23 @@ test('applyRefreshColors / applySortRoles：执行模型道具并恢复暂停', 
   assert.deepEqual(m.roleQueue.slice().sort(), before.slice().sort());
 });
 
-test('update(dt) 驱动 model.tick（车库出车）', async () => {
+test('update(dt) 驱动 model.tick 与车库出车表现（受控 tween：出车动画结束后 finishDispense）', async () => {
   const { src } = await setup([makeSmallLevel(1, { garages: true })]);
   assert.ok(src);
   const gp = (await LayerManager.open(UIID.GamePage, { level: 1 })) as GamePage;
   const m = gp.getModel();
   assert.equal(m.garages.length, 1);
   assert.equal(m.garages[0].busy, false);
+
+  getMock().tweenManual = true;
   gp.update(1 / 60);
   assert.equal(m.garages[0].busy, true);
   assert.equal(m.getCar('g0_0')!.state, 'dispensing');
+
+  // 播放受控出车动画 → 结束回调 finishDispense → 车进入场上（board）
+  getMock().flushTweens();
+  assert.equal(m.garages[0].busy, false);
+  assert.equal(m.getCar('g0_0')!.state, 'board');
 });
 
 // ===========================================================================

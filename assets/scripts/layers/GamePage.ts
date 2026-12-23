@@ -1,13 +1,15 @@
-// 玩法主页面：外壳 + 模型初始化 + 事件/弹窗流程协调（3D 棋盘表现层在第 4 次施工接入）
-import { _decorator } from 'cc';
+// 玩法主页面：流程协调器（UI 事件 / 模型事件 / BoardView 表现调度）
+import { _decorator, Camera, find } from 'cc';
 import { AnalyticsMock } from '../platform/AnalyticsMock';
 import { AudioManager } from '../core/AudioManager';
 import { ConfigLoader } from '../core/ConfigLoader';
 import { EventManager } from '../core/EventManager';
 import { GameEvent } from '../core/GameEvents';
 import { UserData } from '../core/UserData';
+import { BoardCallbacks, BoardDeps, BoardView } from '../game/BoardView';
 import { MAX_LEVEL } from '../game/GameConstants';
 import { GameModel } from '../game/GameModel';
+import { PlatformManager } from '../platform/PlatformManager';
 import { BaseComp } from '../ui/BaseComp';
 import { LayerManager } from '../ui/LayerManager';
 import { UIID } from '../ui/GameUIConfig';
@@ -23,8 +25,8 @@ export class GamePage extends BaseComp {
   private _enterToken = 0;
   private _choosingVip = false;
   private _eventsBound = false;
-  /** 第 4 次施工替换为真实 BoardView 实例；本阶段所有调用都按可选处理 */
-  private _board: any = null;
+  private _board: BoardView | null = null;
+  private _processingBoarding = false;
 
   // -------------------------------------------------------------------------
   // 生命周期
@@ -32,11 +34,16 @@ export class GamePage extends BaseComp {
   async onAdded(params?: { level?: number }): Promise<void> {
     GamePage.current = this;
     this._bindUi();
+    this._bindBoard();
     this._bindModelEvents();
     this._setChooseTip(false);
+
     const level = params && typeof params.level === 'number' ? params.level : UserData.data.level;
+    const tokenBefore = this._enterToken;
     const ok = await this.enterLevel(level);
-    if (!ok) this.closeSelf();
+    if (!ok && GamePage.current === this && this._enterToken === tokenBefore + 1) {
+      this.closeSelf();
+    }
   }
 
   onRemoved(): void {
@@ -54,11 +61,9 @@ export class GamePage extends BaseComp {
     EventManager.targetOff(this);
     this._eventsBound = false;
     this._choosingVip = false;
-    const board: any = this._board;
-    if (board) {
-      if (typeof board.clearLevel === 'function') board.clearLevel();
-      else if (typeof board.clear === 'function') board.clear();
-    }
+    this._processingBoarding = false;
+    const board = this._board;
+    if (board && board.isValid) board.clearLevel();
   }
 
   private _bindUi(): void {
@@ -68,17 +73,72 @@ export class GamePage extends BaseComp {
     this.bindClick('btn_xiaochu', this.vipClick);
   }
 
+  private _ensureBoard(): BoardView | null {
+    if (this._board && this._board.isValid) return this._board;
+    const scene = find('Scene');
+    if (!scene) return null;
+    let board = scene.getComponent(BoardView);
+    if (!board) board = scene.addComponent(BoardView);
+    this._board = board;
+    return board;
+  }
+
+  private _boardCallbacks(): Partial<BoardCallbacks> {
+    return {
+      onCarTap: (carId: string) => this.onCarTap(carId),
+      onParkingTap: (index: number) => this.onParkingTap(index),
+      onRoleReady: () => this.onRoleReady(),
+      onDispenseDone: (carId: string) => {
+        this._model.finishDispense(carId);
+      },
+      onMoveDone: (carId: string) => {
+        this._model.finishCarMove(carId);
+      },
+      onExitDone: (carId: string) => {
+        this._model.finishCarExit(carId);
+      },
+      onHelicopterDone: (carId: string) => {
+        this._model.finishCarMove(carId);
+        this.setPaused(false);
+      },
+    };
+  }
+
+  private _bindBoard(): void {
+    const board = this._ensureBoard();
+    if (!board) return;
+    const scene = find('Scene');
+    const cameraNode = find('Main Camera');
+    const camera = cameraNode ? cameraNode.getComponent(Camera) : null;
+    const deps: BoardDeps = {
+      levelsRoot: scene ? scene.getChildByName('Levels') : null,
+      rolesRoot: scene ? scene.getChildByName('Roles') : null,
+      parkingsRoot: scene ? scene.getChildByName('Parkings') : null,
+      camera: camera || null,
+      helicopterRoot: scene ? scene.getChildByPath('helicopterPoint/helicopter') : null,
+      callbacks: this._boardCallbacks(),
+      interactionGuard: () => this._isInteractBlocked(),
+    };
+    board.bind(deps);
+  }
+
   private _bindModelEvents(): void {
     if (this._eventsBound) return;
     this._eventsBound = true;
     EventManager.on(GameEvent.LEVEL_WIN, this.onLevelWin, this);
     EventManager.on(GameEvent.LEVEL_FAIL, this.onLevelFail, this);
+    EventManager.on(GameEvent.GARAGE_DISPENSED, this.onGarageDispensed, this);
+    EventManager.on(GameEvent.PARKING_FREED, this.onParkingFreed, this);
+    EventManager.on(GameEvent.PARKING_UNLOCKED, this.onParkingUnlocked, this);
+    EventManager.on(GameEvent.ROLE_QUEUE_CHANGED, this.onRoleQueueChanged, this);
+    EventManager.on(GameEvent.CAR_COLOR_REFRESHED, this.onCarColorRefreshed, this);
+    EventManager.on(GameEvent.CAR_PARKED, this.onCarParked, this);
   }
 
   update(dt: number): void {
     this._model.tick(dt);
-    const board: any = this._board;
-    if (board && typeof board.tick === 'function') board.tick(dt);
+    const board = this._board;
+    if (board && board.isValid) board.tick(dt);
   }
 
   // -------------------------------------------------------------------------
@@ -95,23 +155,26 @@ export class GamePage extends BaseComp {
       }
       return false;
     }
-    // await 之后校验竞态与有效性
     if (!this.isValid || token !== this._enterToken) return false;
 
-    const board: any = this._board;
-    if (board && typeof board.clearLevel === 'function') board.clearLevel();
+    const board = this._ensureBoard();
+    if (board) board.clearLevel();
 
     this._levelId = levelId;
     this._choosingVip = false;
+    this._processingBoarding = false;
     this._setChooseTip(false);
+    if (board) board.setChoosingVip(false);
+
     this._model.initLevel(cfg);
     this.setLabel('leveltext', `第${levelId}关`);
+    this.setPaused(false);
 
-    if (board && typeof board.buildLevel === 'function') {
-      board.buildLevel(cfg, this._model);
+    if (board) {
+      await board.buildLevel(cfg, this._model, this._boardCallbacks());
+      if (!this.isValid || token !== this._enterToken) return false;
     }
 
-    this.setPaused(false);
     AnalyticsMock.trackStartLevel(levelId);
     return true;
   }
@@ -193,7 +256,7 @@ export class GamePage extends BaseComp {
   }
 
   // -------------------------------------------------------------------------
-  // 模型事件
+  // 模型事件（只改 UI / 槽位视觉，表演由点击/onRoleReady 返回值驱动）
   // -------------------------------------------------------------------------
   private onLevelWin(payload?: { levelId?: number }): void {
     const levelId = payload && typeof payload.levelId === 'number' ? payload.levelId : this._levelId;
@@ -201,6 +264,8 @@ export class GamePage extends BaseComp {
     LayerManager.close(UIID.FailPage);
     this._choosingVip = false;
     this._setChooseTip(false);
+    const board = this._board;
+    if (board) board.setChoosingVip(false);
     UserData.completeLevel(levelId);
     AnalyticsMock.trackFinishLevel(levelId, 'win');
     LayerManager.open(UIID.SuccessPage, { levelId });
@@ -214,8 +279,153 @@ export class GamePage extends BaseComp {
     LayerManager.close(UIID.FailPage);
     this._choosingVip = false;
     this._setChooseTip(false);
+    const board = this._board;
+    if (board) board.setChoosingVip(false);
     AnalyticsMock.trackFinishLevel(this._levelId, 'fail');
     LayerManager.open(UIID.RevivePage, { levelId: this._levelId });
+  }
+
+  private onGarageDispensed(payload: { garageId: string; carId: string; remaining: number }): void {
+    const board = this._board;
+    if (!board) {
+      this._model.finishDispense(payload.carId);
+      return;
+    }
+    board.playGarageDispense(payload.garageId, payload.carId, payload.remaining, () => {
+      this._model.finishDispense(payload.carId);
+    });
+  }
+
+  private onParkingFreed(payload: { index: number; state: 'locked' | 'empty' | 'inuse' }): void {
+    const board = this._board;
+    if (board) board.setSlotState(payload.index, payload.state);
+  }
+
+  private onParkingUnlocked(payload: { index: number; method: string }): void {
+    const board = this._board;
+    if (board) board.setSlotState(payload.index, 'empty');
+    this._retryBoarding();
+  }
+
+  private onRoleQueueChanged(payload: { queue: any[] }): void {
+    const board = this._board;
+    if (board) board.refreshRoles(payload.queue);
+    this._retryBoarding();
+  }
+
+  private onCarColorRefreshed(payload: { changes: Array<{ carId: string; color: any }> }): void {
+    const board = this._board;
+    if (board) board.applyCarColors(payload.changes);
+  }
+
+  private onCarParked(): void {
+    this._retryBoarding();
+  }
+
+  // -------------------------------------------------------------------------
+  // BoardView 回调：点车 / 点车位 / 乘客到达
+  // -------------------------------------------------------------------------
+  private onCarTap(carId: string): void {
+    const model = this._model;
+    const board = this._board;
+    if (this._choosingVip) {
+      if (model.startHelicopter(carId)) {
+        this._choosingVip = false;
+        this._setChooseTip(false);
+        if (board) {
+          board.setChoosingVip(false);
+          board.playHelicopter(carId, () => {
+            model.finishCarMove(carId);
+            this.setPaused(false);
+          });
+        } else {
+          model.finishCarMove(carId);
+          this.setPaused(false);
+        }
+      } else {
+        this.toast('VIP车位占用');
+        this._choosingVip = false;
+        this._setChooseTip(false);
+        if (board) board.setChoosingVip(false);
+      }
+      return;
+    }
+
+    const r = model.handleCarTap(carId);
+    if (r.kind === 'blocked') {
+      if (board) board.playBlocked(carId, r.pushDistance);
+    } else if (r.kind === 'no-parking') {
+      this.toast('没有车位了');
+    } else if (r.kind === 'move') {
+      AudioManager.playOneShot('button_ok', 0.8);
+      if (board) {
+        board.playMoveToParking(carId, r.slotIndex, () => {
+          model.finishCarMove(carId);
+        });
+      } else {
+        model.finishCarMove(carId);
+      }
+    }
+  }
+
+  private onParkingTap(index: number): void {
+    const model = this._model;
+    if (index === 4) {
+      PlatformManager.instance.shareGame(
+        () => {
+          if (model.unlockParking(4, 'share')) this.setPaused(false);
+        },
+        () => {
+          this.toast('分享未完成');
+        }
+      );
+    } else if (index === 5 || index === 6) {
+      PlatformManager.instance.showVideoAd(
+        () => {
+          model.unlockParking(index, 'ad');
+        },
+        () => {
+          this.toast('视频播放未完成！');
+        }
+      );
+    }
+  }
+
+  private onRoleReady(): void {
+    if (this._processingBoarding) return;
+    this._processingBoarding = true;
+    try {
+      const model = this._model;
+      const board = this._board;
+      if (model.status !== 'playing') return;
+      const r = model.processBoarding();
+      if (r.kind === 'boarded') {
+        AudioManager.playOneShot('button_ok', 0.45);
+        if (board) {
+          board.playBoardRole(r.carId, r.roleNum - 1, () => {
+            if (r.full) {
+              board.playCarExit(r.carId, () => {
+                model.finishCarExit(r.carId);
+              });
+            }
+          });
+          board.refreshRoles(model.roleQueue);
+        } else if (r.full) {
+          model.finishCarExit(r.carId);
+        }
+      }
+    } finally {
+      this._processingBoarding = false;
+    }
+  }
+
+  private _retryBoarding(): void {
+    if (this._processingBoarding) return;
+    const board = this._board;
+    if (!board) return;
+    if (!board.isRoleFrontReady()) return;
+    if (this._model.status !== 'playing') return;
+    this.onRoleReady();
   }
 
   // -------------------------------------------------------------------------
@@ -223,10 +433,6 @@ export class GamePage extends BaseComp {
   // -------------------------------------------------------------------------
   setPaused(paused: boolean): void {
     this._model.setPaused(!!paused);
-    const board: any = this._board;
-    if (board && typeof board.setInteractionGuard === 'function') {
-      // 第 4 次施工接入真实交互 guard
-    }
   }
 
   reviveFromFail(): boolean {
@@ -235,31 +441,30 @@ export class GamePage extends BaseComp {
     if (!ok) return false;
     this._choosingVip = false;
     this._setChooseTip(false);
-    const board: any = this._board;
-    if (board && typeof board.refreshRoles === 'function') board.refreshRoles(this._model.roleQueue);
+    const board = this._board;
+    if (board) {
+      board.setChoosingVip(false);
+      board.refreshRoles(this._model.roleQueue);
+    }
     this.setPaused(false);
     return (this._model.status as string) === 'playing';
   }
 
   applyRefreshColors(): void {
-    const changes = this._model.refreshCarColors();
-    const board: any = this._board;
-    if (board && typeof board.applyCarColors === 'function') board.applyCarColors(changes);
+    this._model.refreshCarColors();
     this.setPaused(false);
   }
 
   applySortRoles(): void {
     this._model.sortRoleQueue();
-    const board: any = this._board;
-    if (board && typeof board.refreshRoles === 'function') board.refreshRoles(this._model.roleQueue);
     this.setPaused(false);
   }
 
   beginChooseVipTarget(): void {
     this._choosingVip = true;
     this._setChooseTip(true);
-    const board: any = this._board;
-    if (board && typeof board.setChoosingVip === 'function') board.setChoosingVip(true);
+    const board = this._board;
+    if (board) board.setChoosingVip(true);
   }
 
   unlockParking(index: number, method: 'share' | 'ad'): boolean {
@@ -274,9 +479,19 @@ export class GamePage extends BaseComp {
     return this._model;
   }
 
-  /** 是否处于“选择直升机目标车辆”状态（第 4 次施工点击车辆时使用） */
   isChoosingVip(): boolean {
     return this._choosingVip;
+  }
+
+  getBoard(): BoardView | null {
+    return this._board;
+  }
+
+  private _isInteractBlocked(): boolean {
+    const m = this._model;
+    if (!m || m.status !== 'playing' || m.isSettled) return true;
+    if (m.isPaused && !this._choosingVip) return true;
+    return false;
   }
 
   private _setChooseTip(active: boolean): void {

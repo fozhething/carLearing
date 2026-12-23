@@ -1,0 +1,328 @@
+// BoardView：3D 关卡装配、真实触摸射线路径、表现方法、清理
+import { test, beforeEach, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { Camera, EventTouch, find, Input, input, Node, Vec3 } from 'cc';
+import { AssetsManager } from '../assets/scripts/core/AssetsManager';
+import { AudioManager } from '../assets/scripts/core/AudioManager';
+import { ConfigLoader } from '../assets/scripts/core/ConfigLoader';
+import { EventManager } from '../assets/scripts/core/EventManager';
+import { UserData } from '../assets/scripts/core/UserData';
+import { BoardCallbacks, BoardView } from '../assets/scripts/game/BoardView';
+import { GameModel } from '../assets/scripts/game/GameModel';
+import { Label3D } from '../assets/scripts/game/Label3D';
+import { RoleView } from '../assets/scripts/game/RoleView';
+import { LayerManager } from '../assets/scripts/ui/LayerManager';
+import {
+  getMock,
+  installDefaultBundleLoader,
+  makeScene,
+  makeSmallLevel,
+  makeTouchEvent,
+  resetMock,
+} from './helpers';
+
+const origWarn = console.warn;
+let warns: any[] = [];
+
+interface Spy {
+  car: string[];
+  parking: number[];
+  roleReady: number;
+}
+
+async function setupBoard(options: { garages?: boolean; cfg?: any } = {}) {
+  resetMock();
+  AssetsManager.resetForTest();
+  ConfigLoader.resetForTest();
+  AudioManager.resetForTest();
+  LayerManager.resetForTest();
+  UserData.resetForTest();
+  EventManager.clear();
+  RoleView.resetForTest();
+  installDefaultBundleLoader();
+  const cfg = options.cfg || makeSmallLevel(1, { garages: !!options.garages });
+  makeScene();
+  const scene = find('Scene') as Node;
+  const board = scene.addComponent(BoardView) as BoardView;
+  const model = new GameModel();
+  model.initLevel(cfg);
+  const spy: Spy = { car: [], parking: [], roleReady: 0 };
+  const callbacks: BoardCallbacks = {
+    onCarTap: (id) => spy.car.push(id),
+    onParkingTap: (i) => spy.parking.push(i),
+    onRoleReady: () => {
+      spy.roleReady++;
+    },
+    onDispenseDone: () => {},
+    onMoveDone: () => {},
+    onExitDone: () => {},
+    onHelicopterDone: () => {},
+  };
+  board.bind({
+    levelsRoot: scene.getChildByName('Levels'),
+    rolesRoot: scene.getChildByName('Roles'),
+    parkingsRoot: scene.getChildByName('Parkings'),
+    camera: find('Main Camera')!.getComponent(Camera),
+    helicopterRoot: scene.getChildByPath('helicopterPoint/helicopter'),
+    callbacks,
+    interactionGuard: () => false,
+  });
+  await board.buildLevel(cfg, model, callbacks);
+  return { board, model, spy, scene, cfg };
+}
+
+function approx(a: number, b: number, eps = 1e-5) {
+  assert.ok(Math.abs(a - b) <= eps, `期望 ${b}，实际 ${a}`);
+}
+
+beforeEach(() => {
+  warns = [];
+  console.warn = (...args: any[]) => warns.push(args);
+});
+
+afterEach(() => {
+  console.warn = origWarn;
+});
+
+// ===========================================================================
+// 关卡装配
+// ===========================================================================
+test('buildLevel：按配置生成自由车节点（位置/朝向/CarView）与乘客队列（上限 31）', async () => {
+  const cfg = makeSmallLevel(1);
+  const { board, scene } = await setupBoard({ cfg });
+  const levels = scene.getChildByName('Levels')!;
+  assert.equal(levels.children.length, cfg.cars.length);
+  for (let i = 0; i < cfg.cars.length; i++) {
+    const id = `c${i}`;
+    const node = board.getCarNode(id)!;
+    assert.ok(node, `应有车节点 ${id}`);
+    assert.equal(node.parent, levels);
+    assert.equal(node.getPosition().x, cfg.cars[i].x);
+    assert.equal(node.getPosition().z, cfg.cars[i].z);
+    assert.equal(node.eulerAngles.y, cfg.cars[i].rotY);
+    assert.equal(board.getCarView(id)!.carId, id);
+  }
+  // 队列长度 4+4+10+6=24，未超过 31
+  const roles = scene.getChildByName('Roles')!;
+  assert.equal(board.getRoleLine()!.count, 24);
+  assert.equal(roles.children.length, 24);
+});
+
+test('buildLevel：车库生成 carbox 节点、GarageView、车库内车节点与 Label3D 数量', async () => {
+  const cfg = makeSmallLevel(1, { garages: true });
+  const { board, scene } = await setupBoard({ cfg });
+  const levels = scene.getChildByName('Levels')!;
+  assert.equal(levels.children.length, cfg.cars.length + 1);
+  const gv = board.getGarageView('g0')!;
+  assert.ok(gv);
+  const garageNode = gv.node;
+  assert.equal(garageNode.parent, levels);
+  assert.equal(garageNode.getPosition().x, cfg.garages[0].x);
+  assert.equal(garageNode.getPosition().z, cfg.garages[0].z);
+  assert.equal(garageNode.eulerAngles.y, cfg.garages[0].rotY);
+  assert.equal(garageNode.getChildByName('cars')!.children.length, 2);
+  // 车库内车注册到 carViews（id = g0_0 / g0_1）
+  assert.ok(board.getCarNode('g0_0'));
+  assert.ok(board.getCarNode('g0_1'));
+  assert.equal(board.getCarView('g0_0')!.color, 'Purple');
+  const label = garageNode.getChildByPath('tips/num')!.getComponent(Label3D)!;
+  assert.equal(label.string, '2');
+  // 队列 24 + 4 + 6 = 34 → 可见 31
+  assert.equal(board.getRoleLine()!.count, 31);
+  assert.equal(scene.getChildByName('Roles')!.children.length, 31);
+});
+
+// ===========================================================================
+// 触摸射线路径
+// ===========================================================================
+test('TOUCH_START → 车位射线：命中 4..6 号锁定车位的锁图标 → onParkingTap，且不触发车射线', async () => {
+  const { board, spy, scene } = await setupBoard();
+  const parkings = scene.getChildByName('Parkings')!;
+  const slot4 = parkings.children[4];
+  const lock4 = slot4.children[0].getChildByName('park-002')!;
+  const slot5 = parkings.children[5];
+  const lock5 = slot5.children[0].getChildByName('park-003')!;
+
+  // 队列注入：第 1 次 raycast 命中 4 号位锁图标
+  const mock = getMock();
+  mock.queueRaycast({ hit: true, collider: { node: lock4 }, hitPoint: new Vec3(), distance: 1 });
+  input.emit(Input.EventType.TOUCH_START, makeTouchEvent(100, 100));
+  assert.deepEqual(spy.parking, [4]);
+  assert.deepEqual(spy.car, []);
+
+  mock.queueRaycast({ hit: true, collider: { node: lock5 }, hitPoint: new Vec3(), distance: 1 });
+  input.emit(Input.EventType.TOUCH_START, makeTouchEvent(100, 100));
+  assert.deepEqual(spy.parking, [4, 5]);
+});
+
+test('车位射线：7 号 VIP 锁定位与 0..3 空位不触发 onParkingTap；都返回不再射车', async () => {
+  const { board, spy, scene } = await setupBoard();
+  const mock = getMock();
+  const parkings = scene.getChildByName('Parkings')!;
+
+  // VIP 7 号位
+  const lock7 = parkings.children[7].children[0].getChildByName('park-004')!;
+  mock.queueRaycast({ hit: true, collider: { node: lock7 }, hitPoint: new Vec3(), distance: 1 });
+  // 再排一个车命中结果，确认不会被消费
+  mock.queueRaycast({ hit: true, collider: { node: board.getCarNode('c0') }, hitPoint: new Vec3(), distance: 1 });
+  input.emit(Input.EventType.TOUCH_START, makeTouchEvent(10, 10));
+  assert.deepEqual(spy.parking, []);
+  assert.deepEqual(spy.car, []);
+  assert.equal(mock.raycastQueue.length, 1, '车位命中后应直接 return，不再射车');
+
+  // 0 号空位（park-001 底图）
+  const base0 = parkings.children[0].children[0].getChildByName('park-001')!;
+  mock.raycastQueue.length = 0;
+  mock.queueRaycast({ hit: true, collider: { node: base0 }, hitPoint: new Vec3(), distance: 1 });
+  input.emit(Input.EventType.TOUCH_START, makeTouchEvent(10, 10));
+  assert.deepEqual(spy.parking, []);
+  assert.deepEqual(spy.car, []);
+});
+
+test('TOUCH_START → 车辆射线：车位未命中后命中车节点 → onCarTap(carId)', async () => {
+  const { board, spy } = await setupBoard();
+  const mock = getMock();
+  mock.queueRaycast({ hit: false });
+  mock.queueRaycast({ hit: true, collider: { node: board.getCarNode('c1') }, hitPoint: new Vec3(), distance: 1 });
+  input.emit(Input.EventType.TOUCH_START, makeTouchEvent(200, 300));
+  assert.deepEqual(spy.car, ['c1']);
+  assert.deepEqual(spy.parking, []);
+});
+
+test('interactionGuard 返回 true 时拦截触摸；选直升机模式跳过车位射线直接射车', async () => {
+  const { board, spy } = await setupBoard();
+  const mock = getMock();
+
+  board.setInteractionGuard(() => true);
+  mock.queueRaycast({ hit: true, collider: { node: board.getCarNode('c0') }, hitPoint: new Vec3(), distance: 1 });
+  input.emit(Input.EventType.TOUCH_START, makeTouchEvent(10, 10));
+  assert.deepEqual(spy.car, []);
+  assert.equal(mock.raycastQueue.length, 1, '拦截时不应消费射线结果');
+
+  board.setInteractionGuard(() => false);
+  board.setChoosingVip(true);
+  mock.raycastQueue.length = 0;
+  mock.queueRaycast({ hit: true, collider: { node: board.getCarNode('c2') }, hitPoint: new Vec3(), distance: 1 });
+  input.emit(Input.EventType.TOUCH_START, makeTouchEvent(10, 10));
+  assert.deepEqual(spy.car, ['c2'], '选车模式只射车，一次射线即命中');
+  assert.equal(mock.raycastQueue.length, 0);
+});
+
+test('演员到达上车点：BoardView.tick 驱动 RoleLine，回调 onRoleReady', async () => {
+  const { board, spy } = await setupBoard();
+  assert.equal(spy.roleReady, 0);
+  board.tick(2);
+  assert.equal(spy.roleReady, 1);
+  assert.equal(board.isRoleFrontReady(), true);
+  board.tick(1);
+  assert.equal(spy.roleReady, 1, '同一到达只通知一次');
+});
+
+// ===========================================================================
+// 表现方法
+// ===========================================================================
+test('playMoveToParking：车移动并挂载到车位锚点、切换停车视觉、清空动画锁并回调', async () => {
+  const { board, model, scene } = await setupBoard();
+  assert.equal(model.handleCarTap('c0').kind, 'move');
+  let done = 0;
+  board.playMoveToParking('c0', 0, () => done++);
+  assert.equal(done, 1);
+  assert.equal(board.isAnimating(), false);
+  const node = board.getCarNode('c0')!;
+  const slot0 = scene.getChildByName('Parkings')!.children[0];
+  assert.equal(node.parent, slot0, '停车后应挂到对应车位 slot');
+  const anchor = board.getParkingsView().getAnchorWorldPos(0);
+  const wp = node.getWorldPosition();
+  approx(wp.x, anchor.x);
+  approx(wp.z, anchor.z);
+  const view = board.getCarView('c0')!;
+  assert.equal(view.isParkedVisual, true);
+  assert.equal(node.getChildByName('arrow')!.active, false);
+  approx(node.scale.x, 1.15);
+
+  // 不存在的车：安全回调
+  let missing = 0;
+  board.playMoveToParking('nope', 0, () => missing++);
+  assert.equal(missing, 1);
+});
+
+test('playBlocked 安全执行；playGarageDispense 更新数量并把车放到出车终点；playHelicopter 落到 VIP 车位', async () => {
+  const cfg = makeSmallLevel(1, { garages: true });
+  const { board, model, scene } = await setupBoard({ cfg });
+
+  assert.doesNotThrow(() => board.playBlocked('c0', 0.2));
+  assert.doesNotThrow(() => board.playBlocked('nope', 0.2));
+
+  // 车库出车
+  model.tick(1 / 60);
+  assert.equal(model.getCar('g0_0')!.state, 'dispensing');
+  let dispensed = 0;
+  board.playGarageDispense('g0', 'g0_0', 1, () => dispensed++);
+  assert.equal(dispensed, 1);
+  const gv = board.getGarageView('g0')!;
+  assert.equal(gv.getNumberText(), '1');
+  const gCar = board.getCarNode('g0_0')!;
+  const levels = scene.getChildByName('Levels')!;
+  assert.equal(gCar.parent, levels, '出车后车节点应脱离车库挂到 Levels');
+  const gp = gv.node.getWorldPosition();
+  // gDir=(0,-1) → 世界终点 (gp.x, 0.1, gp.z - 7)
+  approx(gCar.getWorldPosition().x, gp.x);
+  approx(gCar.getWorldPosition().z, gp.z - 7);
+  approx(gCar.eulerAngles.y, 180);
+  assert.equal(model.finishDispense('g0_0'), true);
+  assert.equal(model.getCar('g0_0')!.state, 'board');
+
+  // 直升机吊车到 VIP
+  assert.equal(model.startHelicopter('c0'), true);
+  let heliDone = 0;
+  board.playHelicopter('c0', () => heliDone++);
+  assert.equal(heliDone, 1);
+  const c0 = board.getCarNode('c0')!;
+  const slot7 = scene.getChildByName('Parkings')!.children[7];
+  assert.equal(c0.parent, slot7);
+  const anchor7 = board.getParkingsView().getAnchorWorldPos(7);
+  approx(c0.getWorldPosition().x, anchor7.x);
+  approx(c0.getWorldPosition().z, anchor7.z);
+  assert.equal(scene.getChildByPath('helicopterPoint/helicopter')!.active, false);
+  assert.equal(board.isAnimating(), false);
+
+  let noCar = 0;
+  board.playHelicopter('nope', () => noCar++);
+  assert.equal(noCar, 1);
+});
+
+test('applyCarColors / setSlotState / refreshRoles / clearLevel', async () => {
+  const { board, model, scene } = await setupBoard();
+  board.applyCarColors([{ carId: 'c0', color: 'Green' }]);
+  assert.equal(board.getCarView('c0')!.color, 'Green');
+  const meshs = board.getCarNode('c0')!.getChildByName('Meshs')!;
+  assert.equal(meshs.getChildByName('Green')!.active, true);
+  assert.equal(meshs.getChildByName('Blue')!.active, false);
+
+  board.setSlotState(4, 'empty');
+  const slot4 = scene.getChildByName('Parkings')!.children[4];
+  assert.equal(slot4.name, 'empty');
+  assert.equal(slot4.children[0].getChildByName('park-001')!.active, true);
+
+  board.refreshRoles(model.roleQueue.slice(0, 3));
+  assert.equal(scene.getChildByName('Roles')!.children.length, 3);
+  assert.equal(board.getRoleLine()!.count, 3);
+
+  board.clearLevel();
+  assert.equal(scene.getChildByName('Levels')!.children.length, 0);
+  assert.equal(scene.getChildByName('Roles')!.children.length, 0);
+  assert.equal(board.getCarNode('c0'), null);
+  assert.equal(board.getGarageView('g0'), null);
+  assert.equal(board.getRoleLine(), null);
+});
+
+test('onDestroy 注销 input 监听，后续触摸不再回调', async () => {
+  const { board, spy } = await setupBoard();
+  const mock = getMock();
+  board.onDestroy();
+  mock.queueRaycast({ hit: true, collider: { node: board.getCarNode('c0') || find('Scene') }, hitPoint: new Vec3(), distance: 1 });
+  input.emit(Input.EventType.TOUCH_START, makeTouchEvent(10, 10));
+  assert.deepEqual(spy.car, []);
+  assert.equal(mock.raycastQueue.length, 1);
+  void warns;
+});
