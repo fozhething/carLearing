@@ -461,6 +461,15 @@ export class Material {
   setProperty(name, value) { this.props[name] = value; }
 }
 
+export class ImageAsset {
+  constructor(data) { this.data = data; this._nativeAsset = data; }
+}
+
+export class Texture2D {
+  constructor() { this.image = null; this._width = 0; this._height = 0; }
+  reset(img) { this.image = img; if (img && img.data) { this._width = img.data.width || 0; this._height = img.data.height || 0; } }
+}
+
 export class RigidBody extends Component {
   constructor() { super(); this.type = 0; this._group = 1; }
   getGroup() { return this._group; }
@@ -1212,6 +1221,8 @@ export default {
   AudioClip,
   AudioSource,
   Material,
+  ImageAsset,
+  Texture2D,
   RigidBody,
   BoxCollider,
   CapsuleCollider,
