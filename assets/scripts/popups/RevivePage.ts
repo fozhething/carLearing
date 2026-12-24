@@ -2,6 +2,7 @@
 import { _decorator } from 'cc';
 import { UserData } from '../core/UserData';
 import { GamePage } from '../layers/GamePage';
+import { AnalyticsMock } from '../platform/AnalyticsMock';
 import { PlatformManager } from '../platform/PlatformManager';
 import { BaseComp } from '../ui/BaseComp';
 import { LayerManager } from '../ui/LayerManager';
@@ -20,6 +21,7 @@ export class RevivePage extends BaseComp {
   }
 
   private reviveClick(): void {
+    AnalyticsMock.trackAdClick('revive');
     PlatformManager.instance.showVideoAd(
       () => {
         const gp = GamePage.current;

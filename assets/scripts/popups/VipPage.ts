@@ -2,6 +2,7 @@
 import { _decorator } from 'cc';
 import { AudioManager } from '../core/AudioManager';
 import { GamePage } from '../layers/GamePage';
+import { AnalyticsMock } from '../platform/AnalyticsMock';
 import { PlatformManager } from '../platform/PlatformManager';
 import { BaseComp } from '../ui/BaseComp';
 
@@ -16,6 +17,7 @@ export class VipPage extends BaseComp {
 
   private useClick(): void {
     AudioManager.playOneShot('button_ok');
+    AnalyticsMock.trackAdClick('vip');
     PlatformManager.instance.showVideoAd(
       () => {
         this.closeSelf();

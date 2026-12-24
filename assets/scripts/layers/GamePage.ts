@@ -27,6 +27,7 @@ export class GamePage extends BaseComp {
   private _eventsBound = false;
   private _board: BoardView | null = null;
   private _processingBoarding = false;
+  private _paused = false;
 
   // -------------------------------------------------------------------------
   // 生命周期
@@ -62,6 +63,7 @@ export class GamePage extends BaseComp {
     this._eventsBound = false;
     this._choosingVip = false;
     this._processingBoarding = false;
+    this._paused = false;
     const board = this._board;
     if (board && board.isValid) board.clearLevel();
   }
@@ -329,6 +331,8 @@ export class GamePage extends BaseComp {
     const model = this._model;
     const board = this._board;
     if (this._choosingVip) {
+      // 选车状态保持暂停；点击目标时临时放开模型暂停以执行起飞
+      model.setPaused(false);
       if (model.startHelicopter(carId)) {
         this._choosingVip = false;
         this._setChooseTip(false);
@@ -343,6 +347,7 @@ export class GamePage extends BaseComp {
           this.setPaused(false);
         }
       } else {
+        this.setPaused(false);
         this.toast('VIP车位占用');
         this._choosingVip = false;
         this._setChooseTip(false);
@@ -380,6 +385,7 @@ export class GamePage extends BaseComp {
         }
       );
     } else if (index === 5 || index === 6) {
+      AnalyticsMock.trackAdClick(index === 5 ? 'unlock5' : 'unlock6');
       PlatformManager.instance.showVideoAd(
         () => {
           model.unlockParking(index, 'ad');
@@ -432,7 +438,10 @@ export class GamePage extends BaseComp {
   // 公开接口（供弹窗 / 测试 / GM 调用）
   // -------------------------------------------------------------------------
   setPaused(paused: boolean): void {
-    this._model.setPaused(!!paused);
+    this._paused = !!paused;
+    this._model.setPaused(this._paused);
+    const board = this._board;
+    if (board && board.isValid) board.setInteractionGuard(() => this._isInteractBlocked());
   }
 
   reviveFromFail(): boolean {
@@ -490,7 +499,7 @@ export class GamePage extends BaseComp {
   private _isInteractBlocked(): boolean {
     const m = this._model;
     if (!m || m.status !== 'playing' || m.isSettled) return true;
-    if (m.isPaused && !this._choosingVip) return true;
+    if ((m.isPaused || this._paused) && !this._choosingVip) return true;
     return false;
   }
 
