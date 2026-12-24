@@ -3,7 +3,7 @@ import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { MeshRenderer, Node, Texture2D } from 'cc';
 import { Label3D } from '../assets/scripts/game/Label3D';
-import { resetMock } from './helpers';
+import { getMock, resetMock } from './helpers';
 
 const origWarn = console.warn;
 const origDoc = (globalThis as any).document;
@@ -98,6 +98,100 @@ test('有 canvas 环境：绘制文字并设置材质 mainTexture', () => {
   label.string = '9';
   assert.notEqual(mat.props.mainTexture, firstTex);
   assert.ok(calls.filter((c) => c === 'fillText:9').length === 1);
+});
+
+test('资源释放与复用：多次改文本销毁旧纹理、复用同一 canvas，onDestroy 释放当前纹理', () => {
+  let canvasCreated = 0;
+  const ctx = {
+    font: '',
+    textAlign: '',
+    textBaseline: '',
+    lineWidth: 0,
+    strokeStyle: '',
+    fillStyle: '',
+    measureText(text: string) {
+      return { width: 20 * Math.max(1, text.length) };
+    },
+    clearRect() {},
+    strokeText() {},
+    fillText() {},
+  };
+  const canvas: any = { width: 0, height: 0, getContext: () => ctx };
+  (globalThis as any).document = {
+    createElement: () => {
+      canvasCreated++;
+      return canvas;
+    },
+  };
+
+  const node = new Node('num');
+  const renderer: any = node.addComponent(MeshRenderer);
+  const label = node.addComponent(Label3D);
+  const mat = renderer.getMaterialInstance(0);
+  const tex0: any = mat.props.mainTexture;
+  assert.ok(tex0 instanceof Texture2D);
+  assert.equal(tex0.destroyed, false);
+  assert.equal(canvasCreated, 1, '首次应创建 1 个 canvas');
+
+  label.string = '12';
+  const tex1: any = mat.props.mainTexture;
+  assert.notEqual(tex1, tex0);
+  assert.equal(tex0.destroyed, true, '旧纹理应被销毁');
+  assert.equal(tex1.destroyed, false);
+  assert.equal(canvasCreated, 1, '再次刷新应复用同一个 canvas');
+
+  label.string = 3 as any;
+  const tex2: any = mat.props.mainTexture;
+  assert.notEqual(tex2, tex1);
+  assert.equal(tex1.destroyed, true);
+  assert.equal(tex2.destroyed, false);
+  assert.equal(canvasCreated, 1);
+
+  label.onDestroy();
+  assert.equal(tex2.destroyed, true, 'onDestroy 应释放当前纹理');
+  assert.doesNotThrow(() => label.onDestroy());
+});
+
+test('mesh 复用：宽高比不变复用旧 mesh，宽高比变化才重建并销毁旧 mesh；onDestroy 清理', () => {
+  const ctx = {
+    font: '',
+    textAlign: '',
+    textBaseline: '',
+    lineWidth: 0,
+    strokeStyle: '',
+    fillStyle: '',
+    measureText(text: string) {
+      return { width: 20 * Math.max(1, text.length) };
+    },
+    clearRect() {},
+    strokeText() {},
+    fillText() {},
+  };
+  const canvas: any = { width: 0, height: 0, getContext: () => ctx };
+  (globalThis as any).document = { createElement: () => canvas };
+
+  const node = new Node('num');
+  const renderer: any = node.addComponent(MeshRenderer);
+  const label = node.addComponent(Label3D);
+  const meshes: any[] = getMock().createdMeshes;
+  assert.equal(meshes.length, 1, 'init 首次应创建 1 个 mesh');
+  const mesh1 = meshes[0];
+  assert.equal((renderer as any).mesh, mesh1);
+
+  // 同长度文本：宽高比相同 → 复用 mesh
+  label.string = '9';
+  assert.equal(meshes.length, 1, '宽高比不变不应重建 mesh');
+  assert.equal((renderer as any).mesh, mesh1);
+
+  // 长度变化：宽高比变化 → 重建 mesh 并销毁旧 mesh
+  label.string = '12345';
+  assert.equal(meshes.length, 2, '宽高比变化应重建 mesh');
+  const mesh2 = meshes[1];
+  assert.equal((renderer as any).mesh, mesh2);
+  assert.equal(mesh1.destroyed, true, '旧 mesh 应销毁');
+
+  label.onDestroy();
+  assert.equal(mesh2.destroyed, true, 'onDestroy 应销毁当前 mesh');
 });
 
 test('节点没有 MeshRenderer 时安全降级', () => {

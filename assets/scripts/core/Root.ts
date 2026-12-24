@@ -1,7 +1,8 @@
 // 场景唯一入口（挂在场景 Scene 节点）：初始化基础设施并驱动加载进度 → 打开首页
-import { _decorator, AudioSource, Component, find, Label, Node, ProgressBar } from 'cc';
+import { _decorator, AudioSource, Component, find, game, Label, Node, ProgressBar } from 'cc';
 import { BoardView } from '../game/BoardView';
 import { CAR_COLORS } from '../game/GameTypes';
+import { getQuality, setQualityTier, tierFromBenchmark } from '../game/PerfConfig';
 import { RoleView } from '../game/RoleView';
 import { GMLayer } from '../layers/GMLayer';
 import { LoadingLayer } from '../layers/LoadingLayer';
@@ -52,6 +53,13 @@ export class Root extends Component {
     if (this._started) return;
     this._started = true;
     this._collectRefs();
+    // 启动时按设备 benchmarkLevel 选画质档（低端机降角色同屏上限/帧率）
+    try {
+      setQualityTier(tierFromBenchmark(PlatformManager.instance.getBenchmarkLevel()));
+      game.frameRate = getQuality().targetFps;
+    } catch (e) {
+      setQualityTier('high');
+    }
     UserData.load();
     PlatformManager.instance.init();
     AudioManager.init(this.node.addComponent(AudioSource) as AudioSource);

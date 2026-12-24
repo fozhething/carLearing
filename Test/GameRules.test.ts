@@ -10,6 +10,7 @@ import {
   carForward,
   garageForward,
   normalizeDeg,
+  pointInObb,
   rayToBounds,
   rayVsObb,
   shuffleInPlace,
@@ -185,6 +186,76 @@ test('shuffleInPlace：rng=0.999 或返回 1 时顺序不变，且是原数组�
 test('shuffleInPlace：空数组与单元素数组安全', () => {
   assert.deepEqual(shuffleInPlace([], () => 0), []);
   assert.deepEqual(shuffleInPlace([9], () => 0), [9]);
+});
+
+// ---------------------------------------------------------------------------
+// pointInObb（纯数学点选）
+// ---------------------------------------------------------------------------
+function localPoint(box: Obb2D, lx: number, lz: number): { x: number; z: number } {
+  const rad = (box.rotY * Math.PI) / 180;
+  const sin = Math.sin(rad);
+  const cos = Math.cos(rad);
+  const cz = box.colliderCenterZ || 0;
+  const cx = box.x + sin * cz;
+  const czW = box.z + cos * cz;
+  // 世界 = 中心 + lx*(cos,-sin) + lz*(sin,cos)
+  return { x: cx + lx * cos + lz * sin, z: czW - lx * sin + lz * cos };
+}
+
+test('pointInObb：rotY=0 中心/边缘内/边缘外/margin 扩张', () => {
+  const box: Obb2D = { x: 0, z: 0, halfWidth: 1, halfLen: 2, rotY: 0 };
+  assert.equal(pointInObb(0, 0, box), true);
+  assert.equal(pointInObb(1, 2, box), true, '贴边应命中（容差）');
+  assert.equal(pointInObb(-1, -2, box), true);
+  assert.equal(pointInObb(0.99, 1.99, box), true);
+  assert.equal(pointInObb(1.01, 0, box), false);
+  assert.equal(pointInObb(0, 2.01, box), false);
+  assert.equal(pointInObb(1.08, 0, box, 0.1), true, 'margin 向外扩张');
+  assert.equal(pointInObb(1.12, 0, box, 0.1), false);
+});
+
+test('pointInObb：rotY=90 与 45 的旋转命中', () => {
+  const box90: Obb2D = { x: 0, z: 0, halfWidth: 1, halfLen: 2, rotY: 90 };
+  const p90 = localPoint(box90, 0, 1.5);
+  assert.equal(pointInObb(p90.x, p90.z, box90), true);
+  assert.equal(pointInObb(1.5, 0, box90), true, '90° 后局部 +Z 为世界 +X');
+  assert.equal(pointInObb(0, 1.2, box90), false, '局部 X 半宽 1，偏离 1.2 不命中');
+
+  const box45: Obb2D = { x: 2, z: -1, halfWidth: 1, halfLen: 2, rotY: 45 };
+  const inZ = localPoint(box45, 0, 1.8);
+  assert.equal(pointInObb(inZ.x, inZ.z, box45), true);
+  const inX = localPoint(box45, 0.9, 0);
+  assert.equal(pointInObb(inX.x, inX.z, box45), true);
+  const outX = localPoint(box45, 1.3, 0);
+  assert.equal(pointInObb(outX.x, outX.z, box45), false);
+});
+
+test('pointInObb：rotY=-30（停车位/停放车辆朝向）与 colliderCenterZ 偏移', () => {
+  const box: Obb2D = { x: 0, z: 0, halfWidth: 1, halfLen: 2, rotY: -30 };
+  const inZ = localPoint(box, 0, 1.9);
+  assert.equal(pointInObb(inZ.x, inZ.z, box), true);
+  const inX = localPoint(box, 0.95, 0);
+  assert.equal(pointInObb(inX.x, inX.z, box), true);
+  const outX = localPoint(box, 1.1, 0);
+  assert.equal(pointInObb(outX.x, outX.z, box), false);
+
+  // 车辆碰撞中心沿局部 +Z 偏移
+  const off: Obb2D = { x: 0, z: 0, halfWidth: 0.5, halfLen: 1, rotY: 0, colliderCenterZ: 1 };
+  assert.equal(pointInObb(0, 1.9, off), true, '局部 z=0.9 在 [-1,1] 内');
+  assert.equal(pointInObb(0, -1, off), false, '局部 z=-2 超出 [-1,1]');
+});
+
+test('pointInObb：colliderCenterZ 边界与负 margin/缺省', () => {
+  const off: Obb2D = { x: 3, z: 4, halfWidth: 0.5, halfLen: 1, rotY: 0, colliderCenterZ: 1 };
+  const centerZ = 4 + 1;
+  assert.equal(pointInObb(3.5, centerZ + 1, off), true, '局部 (0.5,1) 贴边命中');
+  assert.equal(pointInObb(3.51, centerZ, off), false);
+  assert.equal(pointInObb(3, centerZ + 1.01, off), false);
+  assert.equal(pointInObb(3.6, centerZ, off, 0.1), true, 'margin 0.1 命中');
+  // 旋转 90 度时的 colliderCenterZ 偏移沿世界 +X
+  const off90: Obb2D = { x: 0, z: 0, halfWidth: 0.5, halfLen: 1, rotY: 90, colliderCenterZ: 2 };
+  assert.equal(pointInObb(2.5, 0.2, off90), true);
+  assert.equal(pointInObb(0.2, 0, off90), false);
 });
 
 // ---------------------------------------------------------------------------

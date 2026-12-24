@@ -79,6 +79,7 @@ test('init：清空占位车并按队列生成；tips/num 挂 Label3D 显示 tot
     assert.equal(c.getPosition().x, 0);
     assert.equal(c.getPosition().y, 0);
     assert.equal(c.getPosition().z, 0);
+    assert.equal(c.active, false, '车库内未出库车辆不应参与渲染');
   }
 
   const numNode = node.getChildByPath('tips/num')!;
@@ -102,8 +103,10 @@ test('playDispense：车脱离车库父节点（保持层级为 Levels）、飞�
   const carNode = cars.children[0];
 
   let done = 0;
+  assert.equal(carNode.active, false, '出车前在车库内隐藏');
   view.playDispense(carNode, () => done++);
   assert.equal(done, 1);
+  assert.equal(carNode.active, true, '出车时应恢复激活参与渲染');
   assert.equal(carNode.parent, levels, '出车后应挂到车库的父节点 Levels');
   const wp = carNode.getWorldPosition();
   // Levels 世界 (0,0.1,15) + 车库本地 (0,0,10) = (0,0.1,25)；gDir=(0,-1) → 终点 (0,0.1,18)

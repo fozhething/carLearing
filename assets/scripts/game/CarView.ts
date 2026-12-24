@@ -1,5 +1,5 @@
 // 车辆表现组件：颜色网格切换、场上/停车视觉、抖动、按路点移动、离场、乘客入座
-import { _decorator, Component, find, Node, tween, Vec3 } from 'cc';
+import { _decorator, Component, find, MeshRenderer, Node, tween, Vec3 } from 'cc';
 import { CarColor } from './GameTypes';
 import { carForward } from './GameRules';
 import { CarState } from './GameModel';
@@ -38,8 +38,23 @@ export class CarView extends Component {
   init(car: CarState): void {
     this._carId = car.id;
     this._parked = false;
+    CarView.hideSeatRenderers(this.node);
     this.setColor(car.color);
     this.setBoardVisual();
+  }
+
+  /**
+   * 禁用座椅锚点（Cube/Cube-001...）的 MeshRenderer 渲染，减少 DrawCall；
+   * 只关 enabled，保留节点 active 与结构，乘客仍可挂到座位锚点下。
+   */
+  static hideSeatRenderers(carNode: Node | null): void {
+    const seets = carNode ? carNode.getChildByName('Seets') : null;
+    if (!seets) return;
+    for (let i = 0; i < seets.children.length; i++) {
+      const seat = seets.children[i];
+      const mr = seat ? seat.getComponent(MeshRenderer) : null;
+      if (mr) mr.enabled = false;
+    }
   }
 
   /** 座位数量（读取 Seets 子节点数，应与 CAR_SPECS 一致） */

@@ -176,6 +176,28 @@ export class PlatformManager {
     }
   }
 
+  /** 读取设备性能等级（微信 wx / 抖音 tt 的 getSystemInfoSync().benchmarkLevel）；取不到返回 null */
+  getBenchmarkLevel(): number | null {
+    const g: any = globalThis as any;
+    const read = (sdk: any): number | null => {
+      if (!sdk || typeof sdk.getSystemInfoSync !== 'function') return null;
+      try {
+        const info = sdk.getSystemInfoSync();
+        if (info && typeof info.benchmarkLevel === 'number' && isFinite(info.benchmarkLevel)) {
+          return info.benchmarkLevel;
+        }
+      } catch (e) {
+        /* ignore */
+      }
+      return null;
+    };
+    const wxLevel = read(g ? g.wx : null);
+    if (wxLevel !== null) return wxLevel;
+    const ttLevel = read(g ? g.tt : null);
+    if (ttLevel !== null) return ttLevel;
+    return null;
+  }
+
   /** 测试用：返回 startVibrate 被调用的时长记录（用于验证过滤前的调用次数） */
   get vibrateCalls(): number[] {
     return this._vibrateCalls.slice();

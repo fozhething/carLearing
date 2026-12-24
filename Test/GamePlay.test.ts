@@ -80,13 +80,13 @@ async function setup(levels: any[], levelToOpen = 1) {
   return { src, gp, board: gp.getBoard()!, model: gp.getModel() };
 }
 
-/** 走真实触摸链路点击一辆车：车位射线未命中 → 车辆射线命中 carId */
+/** 走真实触摸链路点击一辆车：相机射线垂直向下瞄准车辆世界坐标（纯数学点选） */
 function tapCar(carId: string, board: any): void {
   const mock = getMock();
   const carNode = board.getCarNode(carId);
   assert.ok(carNode, `找不到车节点 ${carId}`);
-  mock.queueRaycast({ hit: false });
-  mock.queueRaycast({ hit: true, collider: { node: carNode }, hitPoint: new Vec3(), distance: 1 });
+  const wp = carNode.getWorldPosition();
+  mock.cameraRay = { origin: { x: wp.x, y: 5, z: wp.z }, direction: { x: 0, y: -1, z: 0 }, enabled: true };
   input.emit(Input.EventType.TOUCH_START, new (EventTouch as any)(10, 10));
 }
 

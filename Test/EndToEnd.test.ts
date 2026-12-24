@@ -81,9 +81,9 @@ async function startFromHome(): Promise<{ home: any; gp: GamePage; board: any; m
 function tapCar(carId: string, board: any): void {
   const carNode = board.getCarNode(carId);
   assert.ok(carNode, `找不到车节点 ${carId}`);
+  const wp = carNode.getWorldPosition();
   const mock = getMock();
-  mock.queueRaycast({ hit: false });
-  mock.queueRaycast({ hit: true, collider: { node: carNode }, hitPoint: new Vec3(), distance: 1 });
+  mock.cameraRay = { origin: { x: wp.x, y: 5, z: wp.z }, direction: { x: 0, y: -1, z: 0 }, enabled: true };
   input.emit(Input.EventType.TOUCH_START, new (EventTouch as any)(10, 10));
 }
 

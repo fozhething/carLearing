@@ -112,6 +112,26 @@ export function rayVsObb(ox: number, oz: number, dx: number, dz: number, box: Ob
 }
 
 /**
+ * 点是否在 2D 旋转矩形（OBB）内（margin 向外扩张）。
+ * 约定与 rayVsObb 一致：局部 +Z = (sin rotY, cos rotY)，局部 +X = (cos rotY, -sin rotY)，
+ * colliderCenterZ 沿局部 +Z 偏移。
+ */
+export function pointInObb(px: number, pz: number, box: Obb2D, margin = 0): boolean {
+  const rad = box.rotY * DEG_TO_RAD;
+  const sin = Math.sin(rad);
+  const cos = Math.cos(rad);
+  const cz = box.colliderCenterZ || 0;
+  const cx = box.x + sin * cz;
+  const czW = box.z + cos * cz;
+  const dx = px - cx;
+  const dz = pz - czW;
+  const lx = dx * cos - dz * sin;
+  const lz = dx * sin + dz * cos;
+  const m = margin || 0;
+  return Math.abs(lx) <= box.halfWidth + m + EPS && Math.abs(lz) <= box.halfLen + m + EPS;
+}
+
+/**
  * 射线从 bounds 矩形内部出发，到离开矩形边界的正距离。
  * 起点在边界外（或不在矩形内）时返回 0；方向无效返回 0。
  */

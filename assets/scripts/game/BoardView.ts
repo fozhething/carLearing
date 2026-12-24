@@ -10,7 +10,6 @@ import {
   input,
   instantiate,
   Node,
-  PhysicsSystem,
   Prefab,
   tween,
   Tween,
@@ -20,15 +19,22 @@ import { AssetsManager } from '../core/AssetsManager';
 import { CAR_SPECS } from './CarSpecs';
 import { CarView } from './CarView';
 import { GarageView } from './GarageView';
-import { MAX_VISIBLE_ROLES, PARKING_GROUND_Y, ROAD_BOUNDS } from './GameConstants';
+import { PARKING_GROUND_Y, PARKING_ROT_Y, ROAD_BOUNDS } from './GameConstants';
+import { getQuality } from './PerfConfig';
 import { GameModel, CarState } from './GameModel';
-import { carForward, rayToBounds } from './GameRules';
+import { carForward, pointInObb, rayToBounds } from './GameRules';
 import { CarColor, LevelConfig, ParkingSlotState } from './GameTypes';
 import { ParkingsView } from './ParkingsView';
 import { RoleLine } from './RoleLine';
 import { RoleView } from './RoleView';
 
 const { ccclass } = _decorator;
+
+// 车位点选 OBB 容差（与车位贴图/车位间距对齐；视觉验收后可微调）
+const SLOT_HALF_WIDTH = 1.1;
+const SLOT_HALF_LEN = 2.0;
+const CAR_HIT_MARGIN = 0.2;
+const RAY_EPS = 1e-6;
 
 export interface BoardCallbacks {
   onCarTap: (carId: string) => void;
@@ -198,7 +204,7 @@ export class BoardView extends Component {
     if (!node || !node.isValid) return;
     this._stopTweens(node);
     const root = this._ensurePoolRoot();
-    if (!root || this._rolePool.length >= MAX_VISIBLE_ROLES) {
+    if (!root || this._rolePool.length >= getQuality().maxVisibleRoles) {
       node.destroy();
       return;
     }
@@ -266,7 +272,7 @@ export class BoardView extends Component {
   }
 
   private _instantiatePooledRole(): Node | null {
-    if (!this._charPrefab || this._rolePool.length >= MAX_VISIBLE_ROLES) return null;
+    if (!this._charPrefab || this._rolePool.length >= getQuality().maxVisibleRoles) return null;
     const root = this._ensurePoolRoot();
     if (!root) return null;
     const node = instantiate(this._charPrefab) as Node | null;
@@ -304,7 +310,7 @@ export class BoardView extends Component {
       const cars = garages[gi].cars || [];
       for (let ci = 0; ci < cars.length; ci++) collectCar(cars[ci].type);
     }
-    const needRoles = Math.min(MAX_VISIBLE_ROLES, totalSeats);
+    const needRoles = Math.min(getQuality().maxVisibleRoles, totalSeats);
 
     const availableCars: Record<string, number> = {};
     const carTypes = Object.keys(needCars);
@@ -534,51 +540,84 @@ export class BoardView extends Component {
     } catch (e) {
       return;
     }
-    const physics: any = PhysicsSystem.instance;
+    // 纯数学点选：相机射线与地面 y=PARKING_GROUND_Y 求交（不再依赖 3D 物理射线）
+    const dy = ray.d ? ray.d.y : 0;
+    if (Math.abs(dy) < RAY_EPS) return;
+    const t = (PARKING_GROUND_Y - ray.o.y) / dy;
+    if (!(t > 0)) return;
+    const hitX = ray.o.x + ray.d.x * t;
+    const hitZ = ray.o.z + ray.d.z * t;
 
-    // 1. 先射车位（选直升机目标时不响应车位）
+    const lw = this._levelsRoot ? this._levelsRoot.getWorldPosition() : new Vec3(0, 0, 0);
+    const lx = hitX - lw.x;
+    const lz = hitZ - lw.z;
+    const model = this._model;
+
+    // 1. 先判车位（选直升机目标时不响应车位；命中车位后直接 return，不再判车）
     if (!this._choosingVip) {
-      if (physics.raycastClosest(ray, 1 << 2, 10000, true)) {
-        const res = physics.raycastClosestResult;
-        const cnode: Node | null = res && res.collider ? res.collider.node : null;
-        const slotIndex = this._slotIndexOf(cnode);
-        if (slotIndex >= 4 && slotIndex <= 6) {
-          const model = this._model;
-          const p = model ? model.parkings[slotIndex] : null;
+      let hitSlot = -1;
+      for (let i = 0; i < 8; i++) {
+        const anchor = this._parkingsView.getAnchorWorldPos(i);
+        if (
+          pointInObb(lx, lz, {
+            x: anchor.x - lw.x,
+            z: anchor.z - lw.z,
+            halfWidth: SLOT_HALF_WIDTH,
+            halfLen: SLOT_HALF_LEN,
+            rotY: PARKING_ROT_Y,
+          })
+        ) {
+          hitSlot = i;
+          break;
+        }
+      }
+      if (hitSlot >= 0) {
+        if (hitSlot >= 4 && hitSlot <= 6) {
+          const p = model ? model.parkings[hitSlot] : null;
           if (p && p.state === 'locked' && this._callbacks.onParkingTap) {
-            this._callbacks.onParkingTap(slotIndex);
+            this._callbacks.onParkingTap(hitSlot);
           }
         }
         return;
       }
     }
 
-    // 2. 再射车辆
-    if (physics.raycastClosest(ray, 1 << 1, 10000, true)) {
-      const res = physics.raycastClosestResult;
-      const cnode: Node | null = res && res.collider ? res.collider.node : null;
-      const carId = this._carIdOfNode(cnode);
-      if (carId && this._callbacks.onCarTap) this._callbacks.onCarTap(carId);
+    // 2. 再判场上车辆（state='board'），多辆命中取离点击点最近的一辆
+    if (model) {
+      let bestId: string | null = null;
+      let bestDist = Infinity;
+      for (let i = 0; i < model.cars.length; i++) {
+        const car = model.cars[i];
+        if (!car || car.state !== 'board') continue;
+        const spec = CAR_SPECS[car.type as keyof typeof CAR_SPECS];
+        if (!spec) continue;
+        if (
+          !pointInObb(
+            lx,
+            lz,
+            {
+              x: car.x,
+              z: car.z,
+              halfWidth: spec.halfWidth,
+              halfLen: spec.halfLen,
+              rotY: car.rotY,
+              colliderCenterZ: spec.colliderCenterZ,
+            },
+            CAR_HIT_MARGIN
+          )
+        ) {
+          continue;
+        }
+        const dx = lx - car.x;
+        const dz = lz - car.z;
+        const dist = dx * dx + dz * dz;
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestId = car.id;
+        }
+      }
+      if (bestId && this._callbacks.onCarTap) this._callbacks.onCarTap(bestId);
     }
-  }
-
-  private _slotIndexOf(node: Node | null): number {
-    let cur: Node | null = node;
-    while (cur) {
-      if (cur.parent && cur.parent === this._parkingsRoot) return cur.getSiblingIndex();
-      cur = cur.parent;
-    }
-    return -1;
-  }
-
-  private _carIdOfNode(node: Node | null): string | null {
-    let cur: Node | null = node;
-    while (cur) {
-      const id = this._nodeToCarId.get(cur);
-      if (id) return id;
-      cur = cur.parent;
-    }
-    return null;
   }
 
   // -------------------------------------------------------------------------

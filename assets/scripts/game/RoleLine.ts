@@ -1,7 +1,7 @@
 // 乘客队列：按 roleQueue 同步角色节点、从第一个门走 L 形折线到上车点排队、队首到达通知、消费队首
 import { Node } from 'cc';
-import { MAX_VISIBLE_ROLES } from './GameConstants';
 import { CarColor } from './GameTypes';
+import { getQuality } from './PerfConfig';
 import { RoleView } from './RoleView';
 
 export interface RoleLineOptions {
@@ -95,7 +95,7 @@ export class RoleLine {
   }
 
   /** 同步可见角色（最多 maxVisible 个）：颜色与队列一一对应；多余节点回收/销毁；不足补建 */
-  sync(roleQueue: CarColor[], maxVisible: number = MAX_VISIBLE_ROLES): void {
+  sync(roleQueue: CarColor[], maxVisible: number = getQuality().maxVisibleRoles): void {
     const limit = maxVisible > 0 ? maxVisible : 0;
     const count = Math.min(roleQueue ? roleQueue.length : 0, limit);
 

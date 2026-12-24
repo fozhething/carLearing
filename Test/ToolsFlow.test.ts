@@ -89,31 +89,29 @@ function touchStart(x = 10, y = 10): void {
   input.emit(Input.EventType.TOUCH_START, new (EventTouch as any)(x, y));
 }
 
-/** 场上普通模式点车：车位射线未命中 → 车辆射线命中 carId */
+function aimAt(x: number, z: number): void {
+  getMock().cameraRay = { origin: { x, y: 5, z }, direction: { x: 0, y: -1, z: 0 }, enabled: true };
+}
+
+/** 场上普通模式点车：相机射线瞄准车辆世界坐标（纯数学点选） */
 function tapCar(carId: string, board: any): void {
   const carNode = board.getCarNode(carId);
   assert.ok(carNode, `找不到车节点 ${carId}`);
-  const mock = getMock();
-  mock.queueRaycast({ hit: false });
-  mock.queueRaycast({ hit: true, collider: { node: carNode }, hitPoint: new Vec3(), distance: 1 });
+  const wp = carNode.getWorldPosition();
+  aimAt(wp.x, wp.z);
   touchStart();
 }
 
-/** 选直升机目标模式点车：BoardView 跳过车位射线，只消费车辆射线 */
+/** 选直升机目标模式点车：同样瞄准车辆世界坐标 */
 function tapCarInChoose(carId: string, board: any): void {
-  const carNode = board.getCarNode(carId);
-  assert.ok(carNode, `找不到车节点 ${carId}`);
-  getMock().queueRaycast({ hit: true, collider: { node: carNode }, hitPoint: new Vec3(), distance: 1 });
-  touchStart();
+  tapCar(carId, board);
 }
 
-/** 点锁定的车位覆盖物：车位射线命中锁图标节点 */
+/** 点车位中心：按 8 个车位贴图锚点的世界坐标瞄准 */
 function tapParking(index: number): void {
-  const slot = find('Scene/Parkings')!.children[index];
-  const lockName = index === 4 ? 'park-002' : index <= 6 ? 'park-003' : 'park-004';
-  const lock = slot.getChildByPath(`sprite/${lockName}`);
-  assert.ok(lock, `车位 ${index} 缺少锁节点 ${lockName}`);
-  getMock().queueRaycast({ hit: true, collider: { node: lock }, hitPoint: new Vec3(), distance: 1 });
+  const sprite = find('Scene/Parkings')!.children[index].children[0];
+  const wp = sprite.getWorldPosition();
+  aimAt(wp.x, wp.z);
   touchStart();
 }
 

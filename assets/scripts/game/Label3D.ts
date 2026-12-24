@@ -22,6 +22,9 @@ export class Label3D extends Component {
   private _strokeWidth = 2;
   private _strokeColor: Color = new Color(0, 0, 0, 255);
   private _texture: Texture2D | null = null;
+  private _canvas: any = null;
+  private _mesh: any = null;
+  private _meshAspect = -1;
 
   get string(): string {
     return this._string;
@@ -83,6 +86,27 @@ export class Label3D extends Component {
     this._refresh();
   }
 
+  onDestroy(): void {
+    if (this._texture) {
+      try {
+        if (typeof (this._texture as any).destroy === 'function') (this._texture as any).destroy();
+      } catch (e) {
+        /* ignore */
+      }
+      this._texture = null;
+    }
+    if (this._mesh && typeof this._mesh.destroy === 'function') {
+      try {
+        this._mesh.destroy();
+      } catch (e) {
+        /* ignore */
+      }
+    }
+    this._mesh = null;
+    this._meshAspect = -1;
+    this._canvas = null;
+  }
+
   private _refresh(): void {
     if (!this.node) return;
     const renderer = this.node.getComponent(MeshRenderer);
@@ -93,7 +117,12 @@ export class Label3D extends Component {
     if (!doc || typeof doc.createElement !== 'function') return;
 
     try {
-      const canvas: any = doc.createElement('canvas');
+      // 复用同一个离屏 canvas，避免每次刷新都新建
+      let canvas: any = this._canvas;
+      if (!canvas) {
+        canvas = doc.createElement('canvas');
+        this._canvas = canvas;
+      }
       if (!canvas || typeof canvas.getContext !== 'function') return;
       const ctx: any = canvas.getContext('2d');
       if (!ctx) return;
@@ -131,6 +160,14 @@ export class Label3D extends Component {
       const image = new ImageAsset(canvas);
       const texture = new Texture2D();
       (texture as any).image = image;
+      // 释放上一张动态纹理，避免车库数字刷新时纹理内存持续增长
+      if (this._texture) {
+        try {
+          if (typeof (this._texture as any).destroy === 'function') (this._texture as any).destroy();
+        } catch (e) {
+          /* ignore */
+        }
+      }
       this._texture = texture;
 
       const mat = renderer.getMaterialInstance(0);
@@ -138,25 +175,42 @@ export class Label3D extends Component {
         mat.setProperty('mainTexture', texture);
       }
 
-      // 若引擎提供 MeshUtils，则构建一个与文字比例匹配的 quad（缺失时降级仅贴纹理）
+      // 若引擎提供 MeshUtils，则构建与文字比例匹配的 quad；宽高比不变时复用旧 mesh
       const utils: any = (cc as any).utils;
       const MeshUtils = utils && utils.MeshUtils;
       if (MeshUtils && typeof MeshUtils.createMesh === 'function') {
-        const w = canvas.width / fontWeightBase(fontSize);
-        const h = canvas.height / fontWeightBase(fontSize);
-        const positions = [-w / 2, -h / 2, 0, w / 2, -h / 2, 0, w / 2, h / 2, 0, -w / 2, h / 2, 0];
-        const uvs = [0, 1, 1, 1, 1, 0, 0, 0];
-        const indices = [0, 1, 2, 0, 2, 3];
-        const mesh = MeshUtils.createMesh({
-          positions,
-          uvs,
-          indices,
-          minPos: { x: -w / 2, y: -h / 2, z: 0 },
-          maxPos: { x: w / 2, y: h / 2, z: 0 },
-        });
+        const aspect = canvas.width / Math.max(1, canvas.height);
         const model = renderer as any;
-        if (mesh && model && typeof model.setSharedMaterial === 'function') {
-          model.mesh = mesh;
+        if (!this._mesh || Math.abs(aspect - this._meshAspect) > 1e-3) {
+          const w = canvas.width / fontWeightBase(fontSize);
+          const h = canvas.height / fontWeightBase(fontSize);
+          const positions = [-w / 2, -h / 2, 0, w / 2, -h / 2, 0, w / 2, h / 2, 0, -w / 2, h / 2, 0];
+          const uvs = [0, 1, 1, 1, 1, 0, 0, 0];
+          const indices = [0, 1, 2, 0, 2, 3];
+          const oldMesh = this._mesh;
+          const mesh = MeshUtils.createMesh({
+            positions,
+            uvs,
+            indices,
+            minPos: { x: -w / 2, y: -h / 2, z: 0 },
+            maxPos: { x: w / 2, y: h / 2, z: 0 },
+          });
+          if (mesh) {
+            this._mesh = mesh;
+            this._meshAspect = aspect;
+            if (mesh && model && typeof model.setSharedMaterial === 'function') {
+              model.mesh = mesh;
+            }
+            if (oldMesh && oldMesh !== mesh && typeof oldMesh.destroy === 'function') {
+              try {
+                oldMesh.destroy();
+              } catch (e) {
+                /* ignore */
+              }
+            }
+          }
+        } else if (this._mesh && model && typeof model.setSharedMaterial === 'function') {
+          model.mesh = this._mesh;
         }
       }
     } catch (e) {

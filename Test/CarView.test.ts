@@ -1,7 +1,7 @@
 // CarView：颜色网格切换、场上/停车视觉、抖动、路点移动、离场、乘客入座
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { find, instantiate, Node, SkeletalAnimation, Vec3 } from 'cc';
+import { find, instantiate, MeshRenderer, Node, SkeletalAnimation, Vec3 } from 'cc';
 import { AssetsManager } from '../assets/scripts/core/AssetsManager';
 import { CarView } from '../assets/scripts/game/CarView';
 import { CAR_SPECS } from '../assets/scripts/game/CarSpecs';
@@ -73,6 +73,31 @@ test('init：按颜色名激活唯一网格（其余隐藏），所有 top 保�
   assert.equal(view.carId, 'c0');
   assert.equal(view.color, 'Blue');
   assert.equal(view.getCapacity(), 4);
+  // 座椅锚点 Cube 的渲染器应被禁用，但节点本身仍激活（乘客要挂到锚点下）
+  const seats = node.getChildByName('Seets')!;
+  for (const seat of seats.children) {
+    assert.equal(seat.active, true, `${seat.name} 应保持 active`);
+    const mr = seat.getComponent(MeshRenderer) as any;
+    assert.ok(mr, `${seat.name} 应有 MeshRenderer`);
+    assert.equal(mr.enabled, false, `${seat.name} 渲染器应禁用`);
+  }
+});
+
+test('hideSeatRenderers：禁用所有座位 MeshRenderer.enabled，保留节点 active，可重复调用', async () => {
+  const { node, view } = await makeCar('Bus', 'Yellow');
+  const seats = node.getChildByName('Seets')!;
+  for (const seat of seats.children) {
+    const mr = seat.getComponent(MeshRenderer) as any;
+    assert.ok(mr, `${seat.name} 应有 MeshRenderer`);
+    assert.equal(mr.enabled, false);
+    assert.equal(seat.active, true);
+  }
+  // 主动开启后再次 init 应重新禁用（对象池复用路径）
+  const first: any = seats.children[0].getComponent(MeshRenderer);
+  first.enabled = true;
+  view.init(state('c1', 'Bus', 'Red'));
+  assert.equal(first.enabled, false);
+  assert.doesNotThrow(() => CarView.hideSeatRenderers(null));
 });
 
 test('getCapacity 与 CAR_SPECS 一致：Sedan 4 / Minivan 6 / Bus 10', async () => {

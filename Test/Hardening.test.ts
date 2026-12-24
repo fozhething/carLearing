@@ -199,8 +199,8 @@ test('过期车位广告解锁回调：GamePage 销毁后回调不影响新 Game
 
   const gp = (await LayerManager.open(UIID.GamePage, { level: 1 })) as GamePage;
   const oldModel = gp.getModel();
-  const lock = find('Scene/Parkings')!.children[5].getChildByPath('sprite/park-003')!;
-  getMock().queueRaycast({ hit: true, collider: { node: lock }, hitPoint: new Vec3(), distance: 1 });
+  const anchor = gp.getBoard()!.getParkingsView().getAnchorWorldPos(5);
+  getMock().cameraRay = { origin: { x: anchor.x, y: 5, z: anchor.z }, direction: { x: 0, y: -1, z: 0 }, enabled: true };
   input.emit(Input.EventType.TOUCH_START, new (EventTouch as any)(10, 10));
   assert.ok(captured, '点击 5 号锁车位应请求广告');
 

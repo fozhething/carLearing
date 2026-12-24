@@ -34,6 +34,8 @@ export class GarageView extends Component {
         if (carNode) {
           carNode.setPosition(0, 0, 0);
           cars.addChild(carNode);
+          // 车库内未出库车辆不参与渲染，出车时由 BoardView/playDispense 激活
+          carNode.active = false;
         }
       }
     }
@@ -66,6 +68,7 @@ export class GarageView extends Component {
     }
     const parent = this.node.parent;
     if (parent && carNode.parent !== parent) carNode.setParent(parent, true);
+    carNode.active = true;
     const rotY = this.node.eulerAngles.y;
     carNode.setRotationFromEuler(0, normalizeDeg(rotY + 180), 0);
     const gp = this.node.getWorldPosition();

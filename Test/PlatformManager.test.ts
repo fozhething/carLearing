@@ -21,6 +21,7 @@ beforeEach(() => {
   PlatformManager.resetForTest();
   setPlatform('DESKTOP');
   delete (globalThis as any).wx;
+  delete (globalThis as any).tt;
   origWarn = console.warn;
   logCap = captureLog();
 });
@@ -30,6 +31,42 @@ afterEach(() => {
   console.warn = origWarn;
   setPlatform(originalPlatform);
   delete (globalThis as any).wx;
+  delete (globalThis as any).tt;
+});
+
+test('getBenchmarkLevel：wx/tt getSystemInfoSync().benchmarkLevel；缺失/异常返回 null', () => {
+  const pm = PlatformManager.instance;
+  pm.init();
+  assert.equal(pm.getBenchmarkLevel(), null, '无 wx/tt 时返回 null');
+
+  (globalThis as any).wx = {
+    getSystemInfoSync() {
+      return { benchmarkLevel: 5 };
+    },
+  };
+  assert.equal(pm.getBenchmarkLevel(), 5);
+
+  // wx 取不到时回落 tt（抖音）
+  (globalThis as any).wx = { getSystemInfoSync: () => ({}) };
+  (globalThis as any).tt = {
+    getSystemInfoSync() {
+      return { benchmarkLevel: 20 };
+    },
+  };
+  assert.equal(pm.getBenchmarkLevel(), 20);
+
+  // 抛异常安全返回 null
+  (globalThis as any).wx = {
+    getSystemInfoSync() {
+      throw new Error('not supported');
+    },
+  };
+  (globalThis as any).tt = {
+    getSystemInfoSync() {
+      throw new Error('not supported');
+    },
+  };
+  assert.equal(pm.getBenchmarkLevel(), null);
 });
 
 test('init 默认在非微信平台启用 mockMode', () => {

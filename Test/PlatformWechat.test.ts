@@ -138,10 +138,9 @@ function toastTexts(): string[] {
 }
 
 function tapParking(index: number): void {
-  const slot = find('Scene/Parkings')!.children[index];
-  const lockName = index === 4 ? 'park-002' : index <= 6 ? 'park-003' : 'park-004';
-  const lock = slot.getChildByPath(`sprite/${lockName}`)!;
-  getMock().queueRaycast({ hit: true, collider: { node: lock }, hitPoint: new Vec3(), distance: 1 });
+  const sprite = find('Scene/Parkings')!.children[index].children[0];
+  const wp = sprite.getWorldPosition();
+  getMock().cameraRay = { origin: { x: wp.x, y: 5, z: wp.z }, direction: { x: 0, y: -1, z: 0 }, enabled: true };
   input.emit(Input.EventType.TOUCH_START, new (EventTouch as any)(10, 10));
 }
 

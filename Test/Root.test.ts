@@ -1,15 +1,22 @@
 // Root：启动链（bundles → 配置 → UI → 角色 → 车 → 音频 → 首页），进度与失败提示
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { AudioSource, find, Label, ProgressBar } from 'cc';
+import { AudioSource, find, game, Label, ProgressBar } from 'cc';
 import { AssetsManager } from '../assets/scripts/core/AssetsManager';
 import { AudioManager } from '../assets/scripts/core/AudioManager';
 import { ConfigLoader } from '../assets/scripts/core/ConfigLoader';
 import { EventManager } from '../assets/scripts/core/EventManager';
 import { Root } from '../assets/scripts/core/Root';
 import { UserData } from '../assets/scripts/core/UserData';
+import {
+  getQuality,
+  getQualityTier,
+  resetQualityForTest,
+  tierFromBenchmark,
+} from '../assets/scripts/game/PerfConfig';
 import { GamePage } from '../assets/scripts/layers/GamePage';
 import { HomePage } from '../assets/scripts/layers/HomePage';
+import { PlatformManager } from '../assets/scripts/platform/PlatformManager';
 import { LoadingLayer } from '../assets/scripts/layers/LoadingLayer';
 import { LayerType, UIID, ALL_UI_IDS } from '../assets/scripts/ui/GameUIConfig';
 import { LayerManager } from '../assets/scripts/ui/LayerManager';
@@ -37,6 +44,9 @@ function resetStatics() {
   UserData.resetForTest();
   EventManager.clear();
   GamePage.current = null;
+  PlatformManager.resetForTest();
+  resetQualityForTest();
+  game.frameRate = 60;
 }
 
 function setupWithRoot(loaderOpts: Parameters<typeof installDefaultBundleLoader>[0] = {}) {
@@ -108,6 +118,40 @@ test('start：加载全部资源并进入 HomePage，隐藏加载层、播放 BG
     getMock().bundles.get('Audio').loads.map((l: any) => l.path).sort(),
     ['bgm', 'button_ok']
   );
+});
+
+test('start：按设备 benchmarkLevel 选画质档（低端 → low：16 角色 / 30fps），预加载与关卡均按低档生效', async () => {
+  const { root } = setupWithRoot();
+  const pm = PlatformManager.instance;
+  (pm as any).getBenchmarkLevel = () => 5;
+  try {
+    root.start();
+    await waitFor(() => LayerManager.isOpen(UIID.HomePage), 3000);
+    assert.equal(tierFromBenchmark(5), 'low');
+    assert.equal(getQualityTier(), 'low');
+    assert.deepEqual(getQuality(), { tier: 'low', maxVisibleRoles: 16, targetFps: 30 });
+    assert.equal(game.frameRate, 30, '低档应设置目标帧率 30');
+    // 第 1 关 4 车 + 低档 16 角色 = 20 个预热节点
+    const pool = find('Scene/BoardPool')!;
+    assert.equal(pool.children.length, 4 + 16);
+    const gp = (await LayerManager.open(UIID.GamePage, { level: 1 })) as GamePage;
+    assert.ok(gp);
+    assert.equal(find('Scene/Roles')!.children.length, 16, '低档同屏角色上限 16');
+    assert.equal(find('Scene/BoardPool')!.children.length, 0);
+  } finally {
+    PlatformManager.resetForTest();
+    resetQualityForTest();
+    game.frameRate = 60;
+  }
+});
+
+test('start：默认（无 benchmark 信息）保持 high 画质 60fps', async () => {
+  const { root } = setupWithRoot();
+  assert.equal(PlatformManager.instance.getBenchmarkLevel(), null);
+  root.start();
+  await waitFor(() => LayerManager.isOpen(UIID.HomePage), 3000);
+  assert.equal(getQualityTier(), 'high');
+  assert.equal(game.frameRate, 60);
 });
 
 test('start：加载页预热当前存档关卡对象池，随后进入 GamePage 直接复用（池清空、关卡节点齐全）', async () => {

@@ -149,6 +149,7 @@ function makeCarPrefab(type: 'Sedan' | 'Bus' | 'Minivan'): any {
   for (let i = 0; i < spec.seats; i++) {
     const seat = node(i === 0 ? 'Cube' : `Cube-${String(i).padStart(3, '0')}`, seats);
     seat.setPosition(0, 0, 0);
+    seat.addComponent(ccAny.MeshRenderer);
   }
   const arrow = node('arrow', root);
   arrow.addComponent(ccAny.SpriteRenderer);

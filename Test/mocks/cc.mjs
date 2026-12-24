@@ -25,6 +25,8 @@ export const __mock = {
   /** @type {Array<{comp:any, cb:Function, delay:number, elapsed:number, once:boolean}>} 组件定时器（scheduleOnce / schedule） */
   timers: [],
   log: [],
+  /** @type {Array<any>} Label3D 等创建的 mesh 记录（测试用） */
+  createdMeshes: [],
   /** 推进组件定时器（测试用）：dt 秒；返回本次触发的回调次数 */
   advanceTime(dt = 0) {
     let fired = 0;
@@ -66,6 +68,7 @@ export const __mock = {
     this.tweenQueue.length = 0;
     this.timers.length = 0;
     this.log.length = 0;
+    this.createdMeshes.length = 0;
     inputListeners.clear();
   },
   setScene(root) {
@@ -372,6 +375,7 @@ export class Graphics extends Component {}
 export class MeshRenderer extends Component {
   constructor() {
     super();
+    this.enabled = true;
     this._materials = [];
     this.sharedMaterial = null;
     this._materialInstances = [];
@@ -466,8 +470,9 @@ export class ImageAsset {
 }
 
 export class Texture2D {
-  constructor() { this.image = null; this._width = 0; this._height = 0; }
+  constructor() { this.image = null; this._width = 0; this._height = 0; this.destroyed = false; }
   reset(img) { this.image = img; if (img && img.data) { this._width = img.data.width || 0; this._height = img.data.height || 0; } }
+  destroy() { this.destroyed = true; }
 }
 
 export class RigidBody extends Component {
@@ -1191,6 +1196,22 @@ export const director = {
 };
 export const game = { frameRate: 60, deltaTime: 1 / 60 };
 
+export const utils = {
+  MeshUtils: {
+    createMesh(opts) {
+      const mesh = {
+        opts,
+        destroyed: false,
+        destroy() {
+          this.destroyed = true;
+        },
+      };
+      __mock.createdMeshes.push(mesh);
+      return mesh;
+    },
+  },
+};
+
 // 兼容默认导入/命名空间导入时访问 __mock
 export default {
   __mock,
@@ -1222,6 +1243,7 @@ export default {
   Graphics,
   MeshRenderer,
   SkinnedMeshRenderer,
+  utils,
   Animation,
   SkeletalAnimation,
   AudioClip,

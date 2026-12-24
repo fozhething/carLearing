@@ -1,7 +1,7 @@
 // BoardView：3D 关卡装配、真实触摸射线路径、表现方法、清理
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { Camera, EventTouch, find, Input, input, Node, Vec3 } from 'cc';
+import { Camera, EventTouch, find, Input, input, MeshRenderer, Node, Vec3 } from 'cc';
 import { AssetsManager } from '../assets/scripts/core/AssetsManager';
 import { AudioManager } from '../assets/scripts/core/AudioManager';
 import { ConfigLoader } from '../assets/scripts/core/ConfigLoader';
@@ -124,88 +124,126 @@ test('buildLevel：车库生成 carbox 节点、GarageView、车库内车节点�
   // 车库内车注册到 carViews（id = g0_0 / g0_1）
   assert.ok(board.getCarNode('g0_0'));
   assert.ok(board.getCarNode('g0_1'));
+  assert.equal(board.getCarNode('g0_0')!.active, false, '车库内车默认不渲染');
+  assert.equal(board.getCarNode('g0_1')!.active, false, '车库内车默认不渲染');
   assert.equal(board.getCarView('g0_0')!.color, 'Purple');
   const label = garageNode.getChildByPath('tips/num')!.getComponent(Label3D)!;
   assert.equal(label.string, '2');
   // 队列 24 + 4 + 6 = 34 → 可见 31
   assert.equal(board.getRoleLine()!.count, 31);
   assert.equal(scene.getChildByName('Roles')!.children.length, 31);
+  // 出车时恢复激活（playGarageDispense 内部/playDispense 都会置 active=true）
+  board.playGarageDispense('g0', 'g0_0', 1);
+  assert.equal(board.getCarNode('g0_0')!.active, true, '出车后车辆应恢复渲染激活');
 });
 
 // ===========================================================================
-// 触摸射线路径
+// 触摸点选（纯数学地面交点 + OBB）
 // ===========================================================================
-test('TOUCH_START → 车位射线：命中 4..6 号锁定车位的锁图标 → onParkingTap，且不触发车射线', async () => {
-  const { board, spy, scene } = await setupBoard();
-  const parkings = scene.getChildByName('Parkings')!;
-  const slot4 = parkings.children[4];
-  const lock4 = slot4.children[0].getChildByName('park-002')!;
-  const slot5 = parkings.children[5];
-  const lock5 = slot5.children[0].getChildByName('park-003')!;
+/** 让相机射线垂直向下穿过世界坐标 (x,z) */
+function aimGroundWorld(x: number, z: number): void {
+  getMock().cameraRay = { origin: { x, y: 5, z }, direction: { x: 0, y: -1, z: 0 }, enabled: true };
+}
 
-  // 队列注入：第 1 次 raycast 命中 4 号位锁图标
-  const mock = getMock();
-  mock.queueRaycast({ hit: true, collider: { node: lock4 }, hitPoint: new Vec3(), distance: 1 });
+function aimSlot(board: BoardView, index: number): void {
+  const anchor = board.getParkingsView().getAnchorWorldPos(index);
+  aimGroundWorld(anchor.x, anchor.z);
+}
+
+function aimCar(board: BoardView, carId: string): void {
+  const node = board.getCarNode(carId);
+  assert.ok(node, `找不到车节点 ${carId}`);
+  const wp = node.getWorldPosition();
+  aimGroundWorld(wp.x, wp.z);
+}
+
+test('TOUCH_START → 车位点选：瞄准 4/5 号锁定车位中心 → onParkingTap，且不再触发车辆', async () => {
+  const { board, spy } = await setupBoard();
+  aimSlot(board, 4);
   input.emit(Input.EventType.TOUCH_START, makeTouchEvent(100, 100));
   assert.deepEqual(spy.parking, [4]);
   assert.deepEqual(spy.car, []);
 
-  mock.queueRaycast({ hit: true, collider: { node: lock5 }, hitPoint: new Vec3(), distance: 1 });
+  aimSlot(board, 5);
   input.emit(Input.EventType.TOUCH_START, makeTouchEvent(100, 100));
   assert.deepEqual(spy.parking, [4, 5]);
-});
-
-test('车位射线：7 号 VIP 锁定位与 0..3 空位不触发 onParkingTap；都返回不再射车', async () => {
-  const { board, spy, scene } = await setupBoard();
-  const mock = getMock();
-  const parkings = scene.getChildByName('Parkings')!;
-
-  // VIP 7 号位
-  const lock7 = parkings.children[7].children[0].getChildByName('park-004')!;
-  mock.queueRaycast({ hit: true, collider: { node: lock7 }, hitPoint: new Vec3(), distance: 1 });
-  // 再排一个车命中结果，确认不会被消费
-  mock.queueRaycast({ hit: true, collider: { node: board.getCarNode('c0') }, hitPoint: new Vec3(), distance: 1 });
-  input.emit(Input.EventType.TOUCH_START, makeTouchEvent(10, 10));
-  assert.deepEqual(spy.parking, []);
-  assert.deepEqual(spy.car, []);
-  assert.equal(mock.raycastQueue.length, 1, '车位命中后应直接 return，不再射车');
-
-  // 0 号空位（park-001 底图）
-  const base0 = parkings.children[0].children[0].getChildByName('park-001')!;
-  mock.raycastQueue.length = 0;
-  mock.queueRaycast({ hit: true, collider: { node: base0 }, hitPoint: new Vec3(), distance: 1 });
-  input.emit(Input.EventType.TOUCH_START, makeTouchEvent(10, 10));
-  assert.deepEqual(spy.parking, []);
   assert.deepEqual(spy.car, []);
 });
 
-test('TOUCH_START → 车辆射线：车位未命中后命中车节点 → onCarTap(carId)', async () => {
+test('车位点选：7 号 VIP 位与 0..3 空位不触发 onParkingTap，命中车位后不再判车', async () => {
   const { board, spy } = await setupBoard();
-  const mock = getMock();
-  mock.queueRaycast({ hit: false });
-  mock.queueRaycast({ hit: true, collider: { node: board.getCarNode('c1') }, hitPoint: new Vec3(), distance: 1 });
+  // VIP 7 号位
+  aimSlot(board, 7);
+  input.emit(Input.EventType.TOUCH_START, makeTouchEvent(10, 10));
+  assert.deepEqual(spy.parking, []);
+  assert.deepEqual(spy.car, []);
+
+  // 0 号空位
+  aimSlot(board, 0);
+  input.emit(Input.EventType.TOUCH_START, makeTouchEvent(10, 10));
+  assert.deepEqual(spy.parking, []);
+  assert.deepEqual(spy.car, []);
+});
+
+test('TOUCH_START → 车辆点选：瞄准车 c1 世界坐标 → onCarTap(c1)，不触发车位', async () => {
+  const { board, spy } = await setupBoard();
+  aimCar(board, 'c1');
   input.emit(Input.EventType.TOUCH_START, makeTouchEvent(200, 300));
   assert.deepEqual(spy.car, ['c1']);
   assert.deepEqual(spy.parking, []);
 });
 
-test('interactionGuard 返回 true 时拦截触摸；选直升机模式跳过车位射线直接射车', async () => {
+test('车辆点选：点击点同时在多辆 board 车 OBB 内时取最近的一辆', async () => {
+  const cfg = {
+    levelId: 1,
+    cars: [
+      { type: 'Sedan', color: 'Blue', x: 0, z: 0, rotY: 0 },
+      { type: 'Sedan', color: 'Red', x: 0, z: 1.6, rotY: 0 },
+    ],
+    garages: [],
+  };
+  const { board, spy } = await setupBoard({ cfg });
+  // Levels 世界 (0,0.1,15)；局部 (0,0.8) 同时落在两车（含 0.2 容差）范围内：
+  // 距 c0 中心 0.8，距 c1 中心 0.8 → 取 z=0.7 使 c0 更近
+  aimGroundWorld(0, 15 + 0.7);
+  input.emit(Input.EventType.TOUCH_START, makeTouchEvent(10, 10));
+  assert.deepEqual(spy.car, ['c0']);
+});
+
+test('interactionGuard 拦截、空白点击无回调、射线与地面平行时安全返回', async () => {
   const { board, spy } = await setupBoard();
-  const mock = getMock();
 
   board.setInteractionGuard(() => true);
-  mock.queueRaycast({ hit: true, collider: { node: board.getCarNode('c0') }, hitPoint: new Vec3(), distance: 1 });
+  aimCar(board, 'c0');
   input.emit(Input.EventType.TOUCH_START, makeTouchEvent(10, 10));
   assert.deepEqual(spy.car, []);
-  assert.equal(mock.raycastQueue.length, 1, '拦截时不应消费射线结果');
+  assert.deepEqual(spy.parking, []);
 
   board.setInteractionGuard(() => false);
-  board.setChoosingVip(true);
-  mock.raycastQueue.length = 0;
-  mock.queueRaycast({ hit: true, collider: { node: board.getCarNode('c2') }, hitPoint: new Vec3(), distance: 1 });
+  // 空白位置
+  aimGroundWorld(100, 100);
   input.emit(Input.EventType.TOUCH_START, makeTouchEvent(10, 10));
-  assert.deepEqual(spy.car, ['c2'], '选车模式只射车，一次射线即命中');
-  assert.equal(mock.raycastQueue.length, 0);
+  assert.deepEqual(spy.car, []);
+  assert.deepEqual(spy.parking, []);
+
+  // 射线水平（与地面平行）
+  getMock().cameraRay = { origin: { x: 0, y: 5, z: 15 }, direction: { x: 0, y: 0, z: 1 }, enabled: true };
+  assert.doesNotThrow(() => board.handleTouch(10, 10));
+  assert.deepEqual(spy.car, []);
+});
+
+test('选直升机模式：跳过车位判断，直接命中车辆 c2', async () => {
+  const { board, spy } = await setupBoard();
+  board.setChoosingVip(true);
+  // 瞄准 4 号车位中心：选车模式下不触发 onParkingTap
+  aimSlot(board, 4);
+  input.emit(Input.EventType.TOUCH_START, makeTouchEvent(10, 10));
+  assert.deepEqual(spy.parking, []);
+  assert.deepEqual(spy.car, []);
+
+  aimCar(board, 'c2');
+  input.emit(Input.EventType.TOUCH_START, makeTouchEvent(10, 10));
+  assert.deepEqual(spy.car, ['c2']);
 });
 
 test('演员到达上车点：BoardView.tick 驱动 RoleLine（从第一个门走 L 形路径），回调 onRoleReady', async () => {
@@ -367,6 +405,11 @@ test('对象池与资源缓存：clearLevel 回收车辆/角色节点，重建�
   assert.equal(board.getCarView('c0')!.color, cfg.cars[0].color);
   assert.equal(board.getCarView('c0')!.isParkedVisual, false);
   assert.equal(newCars[0].getChildByName('arrow')!.active, true);
+  for (const seat of newCars[0].getChildByName('Seets')!.children) {
+    const mr = seat.getComponent(MeshRenderer) as any;
+    assert.equal(mr.enabled, false, '对象池复用车辆后座椅渲染器仍保持禁用');
+    assert.equal(seat.active, true, '座椅锚点保持激活供乘客挂载');
+  }
   const newRoles = scene.getChildByName('Roles')!.children.slice();
   for (const n of newRoles) assert.ok(oldNodes.has(n), '角色节点也应复用');
   const newRole = newRoles[0];
@@ -420,11 +463,9 @@ test('prewarmLevel：按当前池+场上节点计算缺口补建到对象池，�
 
 test('onDestroy 注销 input 监听，后续触摸不再回调', async () => {
   const { board, spy } = await setupBoard();
-  const mock = getMock();
+  aimCar(board, 'c0');
   board.onDestroy();
-  mock.queueRaycast({ hit: true, collider: { node: board.getCarNode('c0') || find('Scene') }, hitPoint: new Vec3(), distance: 1 });
   input.emit(Input.EventType.TOUCH_START, makeTouchEvent(10, 10));
   assert.deepEqual(spy.car, []);
-  assert.equal(mock.raycastQueue.length, 1);
   void warns;
 });
