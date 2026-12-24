@@ -7385,7 +7385,7 @@
     "_prefab": null,
     "_lpos": {
       "__type__": "cc.Vec3",
-      "x": 359.99999999999994,
+      "x": 360,
       "y": 780,
       "z": 0
     },
@@ -8013,7 +8013,7 @@
     "__prefab": null,
     "_contentSize": {
       "__type__": "cc.Size",
-      "width": 719.9999999999999,
+      "width": 720,
       "height": 1560
     },
     "_anchorPoint": {
@@ -8176,7 +8176,7 @@
     "__prefab": null,
     "_contentSize": {
       "__type__": "cc.Size",
-      "width": 719.9999999999999,
+      "width": 720,
       "height": 1560
     },
     "_anchorPoint": {
