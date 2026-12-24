@@ -11,12 +11,14 @@ import {
   instantiate,
   Node,
   Prefab,
+  SpriteRenderer,
   tween,
   Tween,
   Vec3,
 } from 'cc';
 import { AssetsManager } from '../core/AssetsManager';
 import { CAR_SPECS } from './CarSpecs';
+import { CarArrowOverlay } from './CarArrowOverlay';
 import { CarView } from './CarView';
 import { GarageView } from './GarageView';
 import { PARKING_GROUND_Y, PARKING_ROT_Y, ROAD_BOUNDS } from './GameConstants';
@@ -81,6 +83,9 @@ export class BoardView extends Component {
   private _prefabs: Record<string, Prefab> = {};
   private _charPrefab: Prefab | null = null;
   private _prefabsReady = false;
+  // 车顶箭头改由 UI Sprite 层绘制（合批降 DrawCall）；_arrowFrame 为原 3D 箭头的 SpriteFrame
+  private _arrowOverlay = new CarArrowOverlay();
+  private _arrowFrame: any = null;
   // 对象池：车按车型复用、角色按队列复用，避免每次进关重复 instantiate 大量节点
   private _poolRoot: Node | null = null;
   private _carPool: Record<string, Node[]> = {};
@@ -135,6 +140,7 @@ export class BoardView extends Component {
     this._poolRoot = null;
     this._carPool = {};
     this._rolePool = [];
+    this._arrowOverlay.destroy();
   }
 
   // -------------------------------------------------------------------------
@@ -457,9 +463,29 @@ export class BoardView extends Component {
     node.name = `car_${car.id}`;
     node.active = true;
     node.setRotationFromEuler(0, 0, 0);
+    this._prepareCarArrow(node);
     const view = node.getComponent(CarView) || node.addComponent(CarView);
     view.init(car);
     return { node, view, type: car.type };
+  }
+
+  /** 记录箭头 SpriteFrame 并关闭原 3D SpriteRenderer 渲染（箭头改由 UI 层 CarArrowOverlay 绘制） */
+  private _prepareCarArrow(node: Node): void {
+    const arrow = node ? node.getChildByName('arrow') : null;
+    if (!arrow) return;
+    const sr = arrow.getComponent(SpriteRenderer);
+    if (!sr) return;
+    if (!this._arrowFrame && sr.spriteFrame) this._arrowFrame = sr.spriteFrame;
+    sr.enabled = false;
+  }
+
+  private _syncArrows(): void {
+    const uiRoot = find('UI');
+    this._arrowOverlay.sync(this._carViews.values(), this._camera, uiRoot, this._arrowFrame);
+  }
+
+  lateUpdate(): void {
+    this._syncArrows();
   }
 
   private _registerCar(carId: string, node: Node, view: CarView, type: string): void {
@@ -496,6 +522,7 @@ export class BoardView extends Component {
 
   private _resetBoard(): void {
     // 先把车辆节点回收到对象池（从 Levels/车位/车库中摘出），再销毁剩余关卡节点
+    this._arrowOverlay.hideAll();
     this._recycleAllCars();
     this._destroyLevelNodes();
     if (this._roleLine) {
@@ -509,6 +536,7 @@ export class BoardView extends Component {
 
   clearLevel(): void {
     this._buildToken++;
+    this._arrowOverlay.hideAll();
     this._recycleAllCars();
     this._destroyLevelNodes();
     if (this._roleLine) {
