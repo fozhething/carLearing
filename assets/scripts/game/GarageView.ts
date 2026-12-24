@@ -72,7 +72,7 @@ export class GarageView extends Component {
     const dir = garageForward(rotY);
     const target = new Vec3(gp.x + dir.x * 7, 0.1, gp.z + dir.z * 7);
     tween(carNode)
-      .to(DISPENSE_DURATION, { worldPosition: target })
+      .to(DISPENSE_DURATION, { worldPosition: target }, { easing: 'quadOut' })
       .call(() => {
         if (onDone) onDone();
       })

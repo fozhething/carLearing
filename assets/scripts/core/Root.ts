@@ -1,5 +1,6 @@
 // 场景唯一入口（挂在场景 Scene 节点）：初始化基础设施并驱动加载进度 → 打开首页
 import { _decorator, AudioSource, Component, find, Label, Node, ProgressBar } from 'cc';
+import { BoardView } from '../game/BoardView';
 import { CAR_COLORS } from '../game/GameTypes';
 import { RoleView } from '../game/RoleView';
 import { GMLayer } from '../layers/GMLayer';
@@ -160,7 +161,28 @@ export class Root extends Component {
     // 6. 音频
     report(0.96, '加载音频');
     await AudioManager.loadClips(['bgm', 'button_ok']);
+
+    // 7. 在加载页内预热当前存档关卡的车辆/角色节点池，进入游戏时直接复用
+    const savedCfg = ConfigLoader.getLevel(UserData.data.level);
+    if (savedCfg) {
+      const board = this._getPrewarmBoard();
+      if (board) {
+        await board.prewarmLevel(savedCfg, (done, total) => {
+          const ratio = total > 0 ? done / total : 1;
+          report(0.96 + 0.03 * ratio, total > 0 ? `准备关卡 ${done}/${total}` : '准备关卡完成');
+        });
+      }
+    }
+
     report(1, '加载完成');
     this._bootstrapped = true;
+  }
+
+  private _getPrewarmBoard(): BoardView | null {
+    const scene = find('Scene');
+    if (!scene) return null;
+    let board = scene.getComponent(BoardView);
+    if (!board) board = scene.addComponent(BoardView);
+    return board;
   }
 }

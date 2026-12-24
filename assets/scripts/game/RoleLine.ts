@@ -8,7 +8,7 @@ export interface RoleLineOptions {
   rolesRoot: Node | null;
   spawnRole: () => Node | null;
   onFrontReady?: () => void;
-  /** 移动速度（单位/秒），默认 4 */
+  /** 移动速度（单位/秒），默认 8 */
   speed?: number;
   /** 队列缩短/清空时回收节点（不传则直接销毁） */
   recycleRole?: (node: Node) => void;
@@ -36,14 +36,14 @@ export class RoleLine {
   private _views: RoleView[] = [];
   private _frontReady = false;
   private _frontNotified = false;
-  private _speed = 4;
+  private _speed = 8;
 
   constructor(options: RoleLineOptions) {
     this._root = options.rolesRoot;
     this._spawn = options.spawnRole;
     this._onFrontReady = options.onFrontReady || null;
     this._recycle = options.recycleRole || null;
-    this._speed = options.speed && options.speed > 0 ? options.speed : 4;
+    this._speed = options.speed && options.speed > 0 ? options.speed : 8;
   }
 
   get count(): number {
@@ -167,7 +167,8 @@ export class RoleLine {
           x += (dx > 0 ? 1 : -1) * move;
         }
       }
-      if (x !== pos.x || z !== pos.z) {
+      const moved = x !== pos.x || z !== pos.z;
+      if (moved) {
         node.setPosition(x, pos.y, z);
       }
 
@@ -177,6 +178,14 @@ export class RoleLine {
       const euler = node.eulerAngles;
       if (Math.abs(euler.y - rotY) > 0.01) {
         node.setRotationFromEuler(0, rotY, 0);
+      }
+
+      // 行走/待机动画联动，避免角色“滑行”；到达目标的当帧即切回待机
+      const view = this._views[i];
+      if (view && view.node) {
+        const arrived = Math.abs(x - target.x) <= EPS && Math.abs(z - target.z) <= EPS;
+        if (moved && !arrived) view.playWalk();
+        else view.playIdle();
       }
     }
 

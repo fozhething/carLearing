@@ -110,6 +110,24 @@ test('start：加载全部资源并进入 HomePage，隐藏加载层、播放 BG
   );
 });
 
+test('start：加载页预热当前存档关卡对象池，随后进入 GamePage 直接复用（池清空、关卡节点齐全）', async () => {
+  const { root } = setupWithRoot();
+  root.start();
+  await waitFor(() => LayerManager.isOpen(UIID.HomePage), 3000);
+
+  const pool = find('Scene/BoardPool');
+  assert.ok(pool, '加载阶段应创建对象池容器');
+  assert.equal(pool.active, false);
+  assert.equal(pool.children.length, 4 + 24, '第 1 关应预热 4 辆车 + 24 个角色');
+
+  const gp = (await LayerManager.open(UIID.GamePage, { level: 1 })) as GamePage;
+  assert.ok(gp);
+  assert.equal(find('Scene/BoardPool')!.children.length, 0, '进入关卡应复用全部预热节点');
+  assert.equal(find('Scene/Levels')!.children.length, 4);
+  assert.equal(find('Scene/Roles')!.children.length, 24);
+  assert.equal(gp.getLevelId(), 1);
+});
+
 test('start 幂等：重复调用不会重复加载/重复打开首页', async () => {
   const { sceneNode, root } = setupWithRoot();
   root.start();
@@ -154,6 +172,11 @@ test('bootstrapGame：进度 0→1 单调递增，文案覆盖资源包/关卡�
   ]) {
     assert.ok(texts.indexOf(expected) >= 0, `进度文案应包含「${expected}」，实际: ${texts.join(' | ')}`);
   }
+  // 加载页内预热当前存档关卡（第 1 关 4 车 + 24 角色）
+  assert.ok(
+    texts.some((t) => t.indexOf('准备关卡') >= 0),
+    `进度文案应包含「准备关卡」，实际: ${texts.join(' | ')}`
+  );
 
   // 已完成后再次调用直接返回，不再回调
   const before = events.length;

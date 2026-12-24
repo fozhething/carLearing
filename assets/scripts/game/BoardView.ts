@@ -168,14 +168,19 @@ export class BoardView extends Component {
   private _recycleCarNode(node: Node, type: string): void {
     if (!node || !node.isValid) return;
     this._stopTweens(node);
-    // 清空已入座的乘客节点，避免复用时带到新车
+    // 清空已入座的乘客节点，避免复用时带到新车；
+    // 注意 Seets 的直接子节点是座位锚点（Cube/Cube-001...），乘客挂在锚点下面，不能误删座位锚点
     const seats = node.getChildByName('Seets');
     if (seats) {
-      for (let i = seats.children.length - 1; i >= 0; i--) {
-        const child = seats.children[i];
-        if (!child || !child.isValid) continue;
-        child.removeFromParent();
-        child.destroy();
+      for (let i = 0; i < seats.children.length; i++) {
+        const seat = seats.children[i];
+        if (!seat || !seat.isValid) continue;
+        for (let j = seat.children.length - 1; j >= 0; j--) {
+          const passenger = seat.children[j];
+          if (!passenger || !passenger.isValid) continue;
+          passenger.removeFromParent();
+          passenger.destroy();
+        }
       }
     }
     const root = this._ensurePoolRoot();
@@ -212,6 +217,158 @@ export class BoardView extends Component {
   }
 
   // -------------------------------------------------------------------------
+  // 资源缓存 / 预热（进入关卡前提前实例化节点池）
+  // -------------------------------------------------------------------------
+  private async _ensurePrefabs(): Promise<boolean> {
+    if (this._prefabsReady && this._charPrefab && RoleView.hasAllMaterials()) return true;
+    const loaded = await Promise.all([
+      AssetsManager.loadPrefab('CarColorsCars', 'Sedan'),
+      AssetsManager.loadPrefab('CarColorsCars', 'Bus'),
+      AssetsManager.loadPrefab('CarColorsCars', 'Minivan'),
+      AssetsManager.loadPrefab('CarColorsCars', 'carbox'),
+      AssetsManager.loadPrefab('CarColorsCharacter', 'character_man'),
+      RoleView.preloadMaterials(),
+    ]);
+    if (!this.node || !this.node.isValid) return false;
+    this._prefabs = {
+      Sedan: loaded[0] as Prefab,
+      Bus: loaded[1] as Prefab,
+      Minivan: loaded[2] as Prefab,
+      carbox: loaded[3] as Prefab,
+    };
+    this._charPrefab = loaded[4] as Prefab;
+    this._prefabsReady = true;
+    return true;
+  }
+
+  /** 真机/浏览器下用 setTimeout 让出帧；Node 测试环境保持同步，避免遗留计时器污染用例 */
+  private _shouldYieldFrame(): boolean {
+    const g: any = globalThis as any;
+    const proc = g ? g.process : null;
+    if (proc && proc.versions && proc.versions.node) return false;
+    return typeof setTimeout === 'function';
+  }
+
+  private _instantiatePooledCar(type: string): Node | null {
+    const prefab = this._prefabs[type];
+    if (!prefab) return null;
+    const root = this._ensurePoolRoot();
+    if (!root) return null;
+    const node = instantiate(prefab) as Node | null;
+    if (!node) return null;
+    node.name = `car_pool_${type}`;
+    node.active = false;
+    if (!node.getComponent(CarView)) node.addComponent(CarView);
+    node.setParent(root, false);
+    const list = this._carPool[type] || (this._carPool[type] = []);
+    list.push(node);
+    return node;
+  }
+
+  private _instantiatePooledRole(): Node | null {
+    if (!this._charPrefab || this._rolePool.length >= MAX_VISIBLE_ROLES) return null;
+    const root = this._ensurePoolRoot();
+    if (!root) return null;
+    const node = instantiate(this._charPrefab) as Node | null;
+    if (!node) return null;
+    node.name = 'role';
+    node.active = false;
+    if (!node.getComponent(RoleView)) node.addComponent(RoleView);
+    node.setParent(root, false);
+    this._rolePool.push(node);
+    return node;
+  }
+
+  /**
+   * 预热指定关卡所需的对象池节点（只补建缺口）：
+   * - 统计自由车 + 车库车各车型数量与可见角色数（min(31, 总座位数)）；
+   * - 扣减当前池中有效节点 + 场上仍会回池的节点（_carViews / _roleLine）；
+   * - 真机/浏览器下每 8 个任务让出一帧并回报进度；切关（_buildToken 变化）立即中止。
+   */
+  async prewarmLevel(config: LevelConfig, onProgress?: (done: number, total: number) => void): Promise<void> {
+    if (!config) return;
+    const epoch = this._buildToken;
+    const ok = await this._ensurePrefabs();
+    if (!ok || this._buildToken !== epoch || !this.node || !this.node.isValid) return;
+
+    const needCars: Record<string, number> = {};
+    let totalSeats = 0;
+    const collectCar = (type: string): void => {
+      needCars[type] = (needCars[type] || 0) + 1;
+      const spec = CAR_SPECS[type as keyof typeof CAR_SPECS];
+      if (spec) totalSeats += spec.seats;
+    };
+    for (let i = 0; i < config.cars.length; i++) collectCar(config.cars[i].type);
+    const garages = config.garages || [];
+    for (let gi = 0; gi < garages.length; gi++) {
+      const cars = garages[gi].cars || [];
+      for (let ci = 0; ci < cars.length; ci++) collectCar(cars[ci].type);
+    }
+    const needRoles = Math.min(MAX_VISIBLE_ROLES, totalSeats);
+
+    const availableCars: Record<string, number> = {};
+    const carTypes = Object.keys(needCars);
+    for (let ti = 0; ti < carTypes.length; ti++) {
+      const type = carTypes[ti];
+      let count = 0;
+      const list = this._carPool[type];
+      if (list) {
+        for (let i = 0; i < list.length; i++) {
+          if (list[i] && list[i].isValid) count++;
+        }
+      }
+      availableCars[type] = count;
+    }
+    this._carViews.forEach((entry) => {
+      if (entry.node && entry.node.isValid) {
+        availableCars[entry.type] = (availableCars[entry.type] || 0) + 1;
+      }
+    });
+
+    let availableRoles = 0;
+    for (let i = 0; i < this._rolePool.length; i++) {
+      if (this._rolePool[i] && this._rolePool[i].isValid) availableRoles++;
+    }
+    if (this._roleLine) availableRoles += this._roleLine.count;
+
+    const tasks: Array<{ kind: 'car'; type: string } | { kind: 'role' }> = [];
+    for (let ti = 0; ti < carTypes.length; ti++) {
+      const type = carTypes[ti];
+      const deficit = needCars[type] - (availableCars[type] || 0);
+      for (let i = 0; i < deficit; i++) tasks.push({ kind: 'car', type });
+    }
+    const roleDeficit = Math.max(0, needRoles - availableRoles);
+    for (let i = 0; i < roleDeficit; i++) tasks.push({ kind: 'role' });
+
+    const total = tasks.length;
+    if (total === 0) {
+      if (onProgress) onProgress(0, 0);
+      return;
+    }
+
+    const CHUNK = 8;
+    const shouldYield = total > CHUNK && this._shouldYieldFrame();
+    const yieldFrame = (): Promise<void> =>
+      new Promise<void>((resolve) => {
+        setTimeout(resolve, 0);
+      });
+
+    for (let i = 0; i < total; i++) {
+      if (this._buildToken !== epoch || !this.node || !this.node.isValid) return;
+      const task = tasks[i];
+      if (task.kind === 'car') this._instantiatePooledCar(task.type);
+      else this._instantiatePooledRole();
+      const done = i + 1;
+      if (!shouldYield) {
+        if (done === total && onProgress) onProgress(done, total);
+      } else if (done % CHUNK === 0 || done === total) {
+        if (onProgress) onProgress(done, total);
+        if (done < total) await yieldFrame();
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
   // 关卡装配 / 清理
   // -------------------------------------------------------------------------
   async buildLevel(config: LevelConfig, model: GameModel, callbacks?: Partial<BoardCallbacks>): Promise<void> {
@@ -221,20 +378,9 @@ export class BoardView extends Component {
 
     // 预制体/材质首次加载后缓存：后续切关/重开直接同步复用，避免每次进关重复异步等待
     if (!this._prefabsReady || !this._charPrefab || !RoleView.hasAllMaterials()) {
-      const loaded = await Promise.all([
-        AssetsManager.loadPrefab('CarColorsCars', 'Sedan'),
-        AssetsManager.loadPrefab('CarColorsCars', 'Bus'),
-        AssetsManager.loadPrefab('CarColorsCars', 'Minivan'),
-        AssetsManager.loadPrefab('CarColorsCars', 'carbox'),
-        AssetsManager.loadPrefab('CarColorsCharacter', 'character_man'),
-        RoleView.preloadMaterials(),
-      ]);
+      const ok = await this._ensurePrefabs();
       // 过期构建直接丢弃（切关/重开/关闭）
-      if (token !== this._buildToken || !this.node || !this.node.isValid) return;
-
-      this._prefabs = { Sedan: loaded[0] as Prefab, Bus: loaded[1] as Prefab, Minivan: loaded[2] as Prefab, carbox: loaded[3] as Prefab };
-      this._charPrefab = loaded[4] as Prefab;
-      this._prefabsReady = true;
+      if (!ok || token !== this._buildToken) return;
     }
 
     this._resetBoard();
@@ -547,8 +693,8 @@ export class BoardView extends Component {
       heli.active = true;
       const home = heli.getWorldPosition();
       tween(heli)
-        .to(0.2, { worldPosition: node.getWorldPosition() })
-        .to(0.2, { worldPosition: new Vec3(land.x, land.y + 1, land.z) })
+        .to(0.2, { worldPosition: node.getWorldPosition() }, { easing: 'sineInOut' })
+        .to(0.2, { worldPosition: new Vec3(land.x, land.y + 1, land.z) }, { easing: 'sineInOut' })
         .call(() => {
           if (heli && heli.isValid) {
             heli.setWorldPosition(home.x, home.y, home.z);
@@ -559,7 +705,7 @@ export class BoardView extends Component {
     }
     this._animating = true;
     tween(node)
-      .to(0.4, { worldPosition: land })
+      .to(0.4, { worldPosition: land }, { easing: 'sineInOut' })
       .call(() => {
         if (token !== this._buildToken) return;
         this._animating = false;

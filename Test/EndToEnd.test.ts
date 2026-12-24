@@ -2,6 +2,7 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { AudioSource, EventTouch, find, Input, input, Label, Node, Vec3 } from 'cc';
+import { RoleView } from '../assets/scripts/game/RoleView';
 import { AssetsManager } from '../assets/scripts/core/AssetsManager';
 import { AudioManager } from '../assets/scripts/core/AudioManager';
 import { ConfigLoader } from '../assets/scripts/core/ConfigLoader';
@@ -166,6 +167,50 @@ test('全链路：首页 → 第 1 关 → 占满车位失败 → 广告复活 �
   assert.ok(board.getCarNode('c0'));
   assert.equal(UserData.data.level, 2, '下一关不再额外推进进度');
   assert.ok(logCap.lines.indexOf('[Analytics:Mock] level_start {"level":2}') >= 0);
+  assert.equal(warns.length, 0, `不应有警告: ${warns.map((w) => w.join(' ')).join(' | ')}`);
+});
+
+test('失败 → 关复活页 → 失败页重玩后：车辆复用仍保留座位锚点，乘客正常挂在座位上显示', async () => {
+  await setup([FAIL_LEVEL, makeSmallLevel(2)]);
+  const { gp, board, model } = await startFromHome();
+  gp.update(5);
+  assert.equal(board.isRoleFrontReady(), true);
+  for (let i = 0; i < 4; i++) tapCar(`c${i}`, board);
+  assert.equal(model.status, 'fail');
+  await waitFor(() => LayerManager.isOpen(UIID.RevivePage), 2000);
+
+  // 关叉 → 失败页 → 重玩（复用对象池里的车辆节点）
+  tapButton(LayerManager.get(UIID.RevivePage)!.node.getChildByPath('btn_close'));
+  await waitFor(() => LayerManager.isOpen(UIID.FailPage), 2000);
+  tapButton(LayerManager.get(UIID.FailPage)!.node.getChildByPath('btn_bg2'));
+  await waitFor(
+    () => !LayerManager.isOpen(UIID.FailPage) && model.status === 'playing' && !!board.getCarNode('c4'),
+    3000
+  );
+  assert.equal(model.levelId, 1);
+  assert.equal(gp.getLevelId(), 1);
+
+  // 新局停放红车 c4，驱动乘客队列直到有红乘客上车
+  tapCar('c4', board);
+  assert.equal(model.getCar('c4')!.state, 'parked');
+  let guard = 0;
+  while (model.getCar('c4')!.roleNum === 0 && guard++ < 120) gp.update(0.5);
+  assert.ok(model.getCar('c4')!.roleNum >= 1, '模型逻辑上乘客应已上车');
+
+  const carNode = board.getCarNode('c4')!;
+  const seats = carNode.getChildByName('Seets')!;
+  assert.equal(seats.children.length, 4, '复用车辆后座位锚点应保持 4 个');
+  assert.equal(seats.children[0].name, 'Cube');
+  const bag = seats.children[0].children;
+  assert.ok(bag.length >= 1, '座位上应出现乘客小人节点');
+  const passenger = bag[bag.length - 1];
+  assert.equal(passenger.isValid, true);
+  assert.equal(passenger.active, true);
+  assert.equal(passenger.parent, seats.children[0]);
+  const rv = passenger.getComponent(RoleView);
+  assert.ok(rv);
+  assert.equal(rv!.status, 'sit');
+  assert.equal(rv!.color, 'Red');
   assert.equal(warns.length, 0, `不应有警告: ${warns.map((w) => w.join(' ')).join(' | ')}`);
 });
 

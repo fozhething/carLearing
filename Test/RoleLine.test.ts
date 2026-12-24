@@ -1,7 +1,7 @@
 // RoleLine：乘客队列同步、走位、队首到达通知、消费队首、清理
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { Node } from 'cc';
+import { Node, SkeletalAnimation } from 'cc';
 import { AssetsManager } from '../assets/scripts/core/AssetsManager';
 import { CarColor } from '../assets/scripts/game/GameTypes';
 import { RoleLine } from '../assets/scripts/game/RoleLine';
@@ -207,6 +207,35 @@ test('sync([]) 清空角色并重置到达状态；clear 销毁全部节点；�
   assert.equal(n0.isValid, true, '回收模式下不销毁节点');
   assert.equal(root2.children.length, 0);
 });
+
+test('走位动画联动：移动时播放 Run（walk），到达停下后切换待机动画（idle）', () => {
+  const root = new Node('Roles');
+  const line = new RoleLine({
+    rolesRoot: root,
+    spawnRole: () => {
+      const n = new Node('role');
+      n.addComponent(SkeletalAnimation);
+      return n;
+    },
+    speed: 4,
+  });
+  line.sync(['Blue']);
+  const node = line.getFrontNode()!;
+  const view = node.getComponent(RoleView)!;
+  const anim: any = node.getComponent(SkeletalAnimation)!;
+  assert.equal(ViewStatus(view), 'idle', '生成时待机');
+  line.update(0.5);
+  assert.equal(view.status, 'walk', '移动中切换行走');
+  assert.equal(anim.current, 'Run');
+  line.update(5);
+  assert.equal(view.status, 'idle', '到达目标后切回待机');
+  assert.ok(['Idle', 'SadIdle', 'HappyIdle', 'HappyIdle1'].indexOf(anim.current) >= 0);
+  line.clear();
+});
+
+function ViewStatus(v: RoleView): string {
+  return v.status;
+}
 
 test('sync 支持自定义 maxVisible；空队列 update 无副作用', () => {
   const { line, ready } = makeLine(undefined, 2);

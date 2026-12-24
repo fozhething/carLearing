@@ -144,6 +144,8 @@ test('playMove：按路点移动世界坐标，结束后回调', async () => {
   const wp = node.getWorldPosition();
   approx(wp.x, 5);
   approx(wp.z, -1);
+  // 每段转向路点方向：最后一段 (3,0.1,4)→(5,0.1,-1)，dx=2,dz=-5
+  approx(node.eulerAngles.y, (Math.atan2(2, -5) * 180) / Math.PI, 0.05);
 
   // 空路点直接回调
   let emptyDone = 0;

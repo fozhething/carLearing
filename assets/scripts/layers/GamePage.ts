@@ -279,6 +279,9 @@ export class GamePage extends BaseComp {
     UserData.completeLevel(levelId);
     AnalyticsMock.trackFinishLevel(levelId, 'win');
     LayerManager.open(UIID.SuccessPage, { levelId });
+    // SuccessPage 展示期间后台预热下一关节点池，点「下一关」时更流畅
+    const nextCfg = ConfigLoader.getLevel(UserData.data.level);
+    if (nextCfg && board && board.isValid) void board.prewarmLevel(nextCfg);
   }
 
   private onLevelFail(): void {

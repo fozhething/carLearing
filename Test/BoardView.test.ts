@@ -214,9 +214,9 @@ test('演员到达上车点：BoardView.tick 驱动 RoleLine（从第一个门�
   const front = scene.getChildByName('Roles')!.children[0];
   assert.equal(front.getPosition().x, -10, '角色应从第一个门内 (x=-10) 出现');
   board.tick(2);
-  assert.equal(spy.roleReady, 0, '2s 尚不足以走完门列 + 前排');
+  assert.equal(spy.roleReady, 0, '2s 尚不足以走完门列 + 前排（默认速度 8，还差 0.2）');
   approx(front.getPosition().z, 0.2, 1e-5); // 先沿门列走到 z=0.2
-  approx(front.getPosition().x, -8.2, 1e-5); // 剩余 1.8 已开始沿 +x 走向上车点
+  approx(front.getPosition().x, -0.2, 1e-5); // 剩余 9.8 已沿 +x 走到 x=-0.2
   assert.equal(front.eulerAngles.y, 90, '进入前排后转向 +x');
   board.tick(3);
   assert.equal(spy.roleReady, 1);
@@ -373,6 +373,49 @@ test('对象池与资源缓存：clearLevel 回收车辆/角色节点，重建�
   assert.equal(newRole.getPosition().x, -10);
   assert.equal(newRole.getPosition().z, -6);
   assert.equal(newRole.active, true);
+});
+
+test('prewarmLevel：按当前池+场上节点计算缺口补建到对象池，随后 buildLevel 全量复用', async () => {
+  const { board, scene } = await setupBoard(); // 场上：4 车（Sedan2/Bus1/Minivan1）+ 24 角色
+  const targetCfg = {
+    levelId: 2,
+    cars: [
+      { type: 'Sedan', color: 'Blue', x: 0, z: 0, rotY: 0 },
+      { type: 'Sedan', color: 'Green', x: -5, z: 0, rotY: 0 },
+      { type: 'Sedan', color: 'Red', x: 5, z: 0, rotY: 0 },
+      { type: 'Bus', color: 'Yellow', x: 0, z: -5, rotY: 180 },
+      { type: 'Bus', color: 'White', x: -5, z: -5, rotY: 180 },
+      { type: 'Minivan', color: 'Pink', x: 5, z: -5, rotY: 180 },
+    ],
+    garages: [],
+  };
+  // 目标需要 6 车（Sedan3/Bus2/Minivan1）与 min(31, 3*4+2*10+6=38)=31 角色；
+  // 场上可回池：Sedan2/Bus1/Minivan1 + 角色24 → 缺口 Sedan1/Bus1 + 角色7 = 9 个任务
+  const progress: Array<[number, number]> = [];
+  const carLoads = getMock().bundles.get('CarColorsCars').loads.length;
+  await board.prewarmLevel(targetCfg as any, (d, t) => progress.push([d, t]));
+  assert.deepEqual(progress[progress.length - 1], [9, 9], '缺口任务应全部完成并回报进度');
+  const pool = scene.getChildByName('BoardPool')!;
+  assert.ok(pool);
+  assert.equal(pool.children.length, 9, '对象池应补建 2 车 + 7 角色');
+  assert.equal(getMock().bundles.get('CarColorsCars').loads.length, carLoads, '预热不重复加载资源');
+
+  // 再次预热同一关：缺口为 0
+  const progress2: Array<[number, number]> = [];
+  await board.prewarmLevel(targetCfg as any, (d, t) => progress2.push([d, t]));
+  assert.deepEqual(progress2, [[0, 0]]);
+  assert.equal(pool.children.length, 9);
+
+  // 切到目标关：旧场上节点回池 + 池中预热节点全部复用
+  board.clearLevel();
+  assert.equal(pool.children.length, 4 + 24 + 9);
+  const model2 = new GameModel();
+  model2.initLevel(targetCfg as any);
+  await board.buildLevel(targetCfg as any, model2);
+  assert.equal(scene.getChildByName('Levels')!.children.length, 6);
+  assert.equal(scene.getChildByName('Roles')!.children.length, 31);
+  assert.equal(pool.children.length, 0, '预热节点应全部被复用');
+  assert.equal(board.getRoleLine()!.count, 31);
 });
 
 test('onDestroy 注销 input 监听，后续触摸不再回调', async () => {
