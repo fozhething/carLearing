@@ -1,0 +1,75 @@
+{
+  "ver": "2.3.14",
+  "importer": "gltf",
+  "imported": true,
+  "uuid": "b87f1f81-1b34-4d69-8f54-5c4e98ee2e82",
+  "files": [],
+  "subMetas": {
+    "a0ba7": {
+      "importer": "gltf-mesh",
+      "uuid": "b87f1f81-1b34-4d69-8f54-5c4e98ee2e82@a0ba7",
+      "displayName": "",
+      "id": "a0ba7",
+      "name": "Sedan_Pink.mesh",
+      "userData": {
+        "gltfIndex": 0,
+        "triangleCount": 564
+      },
+      "ver": "1.1.1",
+      "imported": true,
+      "files": [
+        ".bin",
+        ".json"
+      ],
+      "subMetas": {}
+    },
+    "2b57a": {
+      "importer": "gltf-scene",
+      "uuid": "b87f1f81-1b34-4d69-8f54-5c4e98ee2e82@2b57a",
+      "displayName": "",
+      "id": "2b57a",
+      "name": "Sedan_Pink.prefab",
+      "userData": {
+        "gltfIndex": 0
+      },
+      "ver": "1.0.14",
+      "imported": true,
+      "files": [
+        ".json"
+      ],
+      "subMetas": {}
+    }
+  },
+  "userData": {
+    "imageMetas": [],
+    "lods": {
+      "enable": false,
+      "hasBuiltinLOD": false,
+      "options": [
+        {
+          "screenRatio": 0.25,
+          "faceCount": 1
+        },
+        {
+          "screenRatio": 0.125,
+          "faceCount": 0.25
+        },
+        {
+          "screenRatio": 0.01,
+          "faceCount": 0.1
+        }
+      ]
+    },
+    "assetFinder": {
+      "meshes": [
+        "b87f1f81-1b34-4d69-8f54-5c4e98ee2e82@a0ba7"
+      ],
+      "skeletons": [],
+      "textures": [],
+      "materials": [],
+      "scenes": [
+        "b87f1f81-1b34-4d69-8f54-5c4e98ee2e82@2b57a"
+      ]
+    }
+  }
+}

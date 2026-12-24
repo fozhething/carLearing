@@ -1,0 +1,75 @@
+{
+  "ver": "2.3.14",
+  "importer": "gltf",
+  "imported": true,
+  "uuid": "5900b9d1-7654-4d8d-be9d-68393366d6d1",
+  "files": [],
+  "subMetas": {
+    "a0a26": {
+      "importer": "gltf-mesh",
+      "uuid": "5900b9d1-7654-4d8d-be9d-68393366d6d1@a0a26",
+      "displayName": "",
+      "id": "a0a26",
+      "name": "Sedan_Brown.mesh",
+      "userData": {
+        "gltfIndex": 0,
+        "triangleCount": 564
+      },
+      "ver": "1.1.1",
+      "imported": true,
+      "files": [
+        ".bin",
+        ".json"
+      ],
+      "subMetas": {}
+    },
+    "ab69b": {
+      "importer": "gltf-scene",
+      "uuid": "5900b9d1-7654-4d8d-be9d-68393366d6d1@ab69b",
+      "displayName": "",
+      "id": "ab69b",
+      "name": "Sedan_Brown.prefab",
+      "userData": {
+        "gltfIndex": 0
+      },
+      "ver": "1.0.14",
+      "imported": true,
+      "files": [
+        ".json"
+      ],
+      "subMetas": {}
+    }
+  },
+  "userData": {
+    "imageMetas": [],
+    "lods": {
+      "enable": false,
+      "hasBuiltinLOD": false,
+      "options": [
+        {
+          "screenRatio": 0.25,
+          "faceCount": 1
+        },
+        {
+          "screenRatio": 0.125,
+          "faceCount": 0.25
+        },
+        {
+          "screenRatio": 0.01,
+          "faceCount": 0.1
+        }
+      ]
+    },
+    "assetFinder": {
+      "meshes": [
+        "5900b9d1-7654-4d8d-be9d-68393366d6d1@a0a26"
+      ],
+      "skeletons": [],
+      "textures": [],
+      "materials": [],
+      "scenes": [
+        "5900b9d1-7654-4d8d-be9d-68393366d6d1@ab69b"
+      ]
+    }
+  }
+}

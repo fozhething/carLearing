@@ -1,0 +1,75 @@
+{
+  "ver": "2.3.14",
+  "importer": "gltf",
+  "imported": true,
+  "uuid": "2089f57d-fe25-4ff2-aee0-7c78f34b5a8f",
+  "files": [],
+  "subMetas": {
+    "79272": {
+      "importer": "gltf-mesh",
+      "uuid": "2089f57d-fe25-4ff2-aee0-7c78f34b5a8f@79272",
+      "displayName": "",
+      "id": "79272",
+      "name": "Sedan_Blue.mesh",
+      "userData": {
+        "gltfIndex": 0,
+        "triangleCount": 566
+      },
+      "ver": "1.1.1",
+      "imported": true,
+      "files": [
+        ".bin",
+        ".json"
+      ],
+      "subMetas": {}
+    },
+    "9d07d": {
+      "importer": "gltf-scene",
+      "uuid": "2089f57d-fe25-4ff2-aee0-7c78f34b5a8f@9d07d",
+      "displayName": "",
+      "id": "9d07d",
+      "name": "Sedan_Blue.prefab",
+      "userData": {
+        "gltfIndex": 0
+      },
+      "ver": "1.0.14",
+      "imported": true,
+      "files": [
+        ".json"
+      ],
+      "subMetas": {}
+    }
+  },
+  "userData": {
+    "imageMetas": [],
+    "lods": {
+      "enable": false,
+      "hasBuiltinLOD": false,
+      "options": [
+        {
+          "screenRatio": 0.25,
+          "faceCount": 1
+        },
+        {
+          "screenRatio": 0.125,
+          "faceCount": 0.25
+        },
+        {
+          "screenRatio": 0.01,
+          "faceCount": 0.1
+        }
+      ]
+    },
+    "assetFinder": {
+      "meshes": [
+        "2089f57d-fe25-4ff2-aee0-7c78f34b5a8f@79272"
+      ],
+      "skeletons": [],
+      "textures": [],
+      "materials": [],
+      "scenes": [
+        "2089f57d-fe25-4ff2-aee0-7c78f34b5a8f@9d07d"
+      ]
+    }
+  }
+}

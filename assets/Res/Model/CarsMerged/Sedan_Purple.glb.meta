@@ -1,0 +1,75 @@
+{
+  "ver": "2.3.14",
+  "importer": "gltf",
+  "imported": true,
+  "uuid": "8548cc15-2802-4802-81a6-07d1cad27804",
+  "files": [],
+  "subMetas": {
+    "5ca49": {
+      "importer": "gltf-mesh",
+      "uuid": "8548cc15-2802-4802-81a6-07d1cad27804@5ca49",
+      "displayName": "",
+      "id": "5ca49",
+      "name": "Sedan_Purple.mesh",
+      "userData": {
+        "gltfIndex": 0,
+        "triangleCount": 564
+      },
+      "ver": "1.1.1",
+      "imported": true,
+      "files": [
+        ".bin",
+        ".json"
+      ],
+      "subMetas": {}
+    },
+    "11a02": {
+      "importer": "gltf-scene",
+      "uuid": "8548cc15-2802-4802-81a6-07d1cad27804@11a02",
+      "displayName": "",
+      "id": "11a02",
+      "name": "Sedan_Purple.prefab",
+      "userData": {
+        "gltfIndex": 0
+      },
+      "ver": "1.0.14",
+      "imported": true,
+      "files": [
+        ".json"
+      ],
+      "subMetas": {}
+    }
+  },
+  "userData": {
+    "imageMetas": [],
+    "lods": {
+      "enable": false,
+      "hasBuiltinLOD": false,
+      "options": [
+        {
+          "screenRatio": 0.25,
+          "faceCount": 1
+        },
+        {
+          "screenRatio": 0.125,
+          "faceCount": 0.25
+        },
+        {
+          "screenRatio": 0.01,
+          "faceCount": 0.1
+        }
+      ]
+    },
+    "assetFinder": {
+      "meshes": [
+        "8548cc15-2802-4802-81a6-07d1cad27804@5ca49"
+      ],
+      "skeletons": [],
+      "textures": [],
+      "materials": [],
+      "scenes": [
+        "8548cc15-2802-4802-81a6-07d1cad27804@11a02"
+      ]
+    }
+  }
+}

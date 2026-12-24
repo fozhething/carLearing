@@ -1,0 +1,75 @@
+{
+  "ver": "2.3.14",
+  "importer": "gltf",
+  "imported": true,
+  "uuid": "2b20b64c-f118-4375-a79c-4cb89cf881fd",
+  "files": [],
+  "subMetas": {
+    "e8437": {
+      "importer": "gltf-mesh",
+      "uuid": "2b20b64c-f118-4375-a79c-4cb89cf881fd@e8437",
+      "displayName": "",
+      "id": "e8437",
+      "name": "Bus_Pink.mesh",
+      "userData": {
+        "gltfIndex": 0,
+        "triangleCount": 748
+      },
+      "ver": "1.1.1",
+      "imported": true,
+      "files": [
+        ".bin",
+        ".json"
+      ],
+      "subMetas": {}
+    },
+    "e7c92": {
+      "importer": "gltf-scene",
+      "uuid": "2b20b64c-f118-4375-a79c-4cb89cf881fd@e7c92",
+      "displayName": "",
+      "id": "e7c92",
+      "name": "Bus_Pink.prefab",
+      "userData": {
+        "gltfIndex": 0
+      },
+      "ver": "1.0.14",
+      "imported": true,
+      "files": [
+        ".json"
+      ],
+      "subMetas": {}
+    }
+  },
+  "userData": {
+    "imageMetas": [],
+    "lods": {
+      "enable": false,
+      "hasBuiltinLOD": false,
+      "options": [
+        {
+          "screenRatio": 0.25,
+          "faceCount": 1
+        },
+        {
+          "screenRatio": 0.125,
+          "faceCount": 0.25
+        },
+        {
+          "screenRatio": 0.01,
+          "faceCount": 0.1
+        }
+      ]
+    },
+    "assetFinder": {
+      "meshes": [
+        "2b20b64c-f118-4375-a79c-4cb89cf881fd@e8437"
+      ],
+      "skeletons": [],
+      "textures": [],
+      "materials": [],
+      "scenes": [
+        "2b20b64c-f118-4375-a79c-4cb89cf881fd@e7c92"
+      ]
+    }
+  }
+}

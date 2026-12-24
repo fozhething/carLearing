@@ -1,0 +1,75 @@
+{
+  "ver": "2.3.14",
+  "importer": "gltf",
+  "imported": true,
+  "uuid": "46b50575-e846-4353-bfe0-56ca9bc8c095",
+  "files": [],
+  "subMetas": {
+    "0cf0e": {
+      "importer": "gltf-mesh",
+      "uuid": "46b50575-e846-4353-bfe0-56ca9bc8c095@0cf0e",
+      "displayName": "",
+      "id": "0cf0e",
+      "name": "Bus_Purple.mesh",
+      "userData": {
+        "gltfIndex": 0,
+        "triangleCount": 748
+      },
+      "ver": "1.1.1",
+      "imported": true,
+      "files": [
+        ".bin",
+        ".json"
+      ],
+      "subMetas": {}
+    },
+    "331ba": {
+      "importer": "gltf-scene",
+      "uuid": "46b50575-e846-4353-bfe0-56ca9bc8c095@331ba",
+      "displayName": "",
+      "id": "331ba",
+      "name": "Bus_Purple.prefab",
+      "userData": {
+        "gltfIndex": 0
+      },
+      "ver": "1.0.14",
+      "imported": true,
+      "files": [
+        ".json"
+      ],
+      "subMetas": {}
+    }
+  },
+  "userData": {
+    "imageMetas": [],
+    "lods": {
+      "enable": false,
+      "hasBuiltinLOD": false,
+      "options": [
+        {
+          "screenRatio": 0.25,
+          "faceCount": 1
+        },
+        {
+          "screenRatio": 0.125,
+          "faceCount": 0.25
+        },
+        {
+          "screenRatio": 0.01,
+          "faceCount": 0.1
+        }
+      ]
+    },
+    "assetFinder": {
+      "meshes": [
+        "46b50575-e846-4353-bfe0-56ca9bc8c095@0cf0e"
+      ],
+      "skeletons": [],
+      "textures": [],
+      "materials": [],
+      "scenes": [
+        "46b50575-e846-4353-bfe0-56ca9bc8c095@331ba"
+      ]
+    }
+  }
+}

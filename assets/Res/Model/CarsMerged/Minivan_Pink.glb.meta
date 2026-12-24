@@ -1,0 +1,75 @@
+{
+  "ver": "2.3.14",
+  "importer": "gltf",
+  "imported": true,
+  "uuid": "29f4a9ba-5abf-4207-b6cb-a2c9061f19e4",
+  "files": [],
+  "subMetas": {
+    "9fbe1": {
+      "importer": "gltf-mesh",
+      "uuid": "29f4a9ba-5abf-4207-b6cb-a2c9061f19e4@9fbe1",
+      "displayName": "",
+      "id": "9fbe1",
+      "name": "Minivan_Pink.mesh",
+      "userData": {
+        "gltfIndex": 0,
+        "triangleCount": 582
+      },
+      "ver": "1.1.1",
+      "imported": true,
+      "files": [
+        ".bin",
+        ".json"
+      ],
+      "subMetas": {}
+    },
+    "260cf": {
+      "importer": "gltf-scene",
+      "uuid": "29f4a9ba-5abf-4207-b6cb-a2c9061f19e4@260cf",
+      "displayName": "",
+      "id": "260cf",
+      "name": "Minivan_Pink.prefab",
+      "userData": {
+        "gltfIndex": 0
+      },
+      "ver": "1.0.14",
+      "imported": true,
+      "files": [
+        ".json"
+      ],
+      "subMetas": {}
+    }
+  },
+  "userData": {
+    "imageMetas": [],
+    "lods": {
+      "enable": false,
+      "hasBuiltinLOD": false,
+      "options": [
+        {
+          "screenRatio": 0.25,
+          "faceCount": 1
+        },
+        {
+          "screenRatio": 0.125,
+          "faceCount": 0.25
+        },
+        {
+          "screenRatio": 0.01,
+          "faceCount": 0.1
+        }
+      ]
+    },
+    "assetFinder": {
+      "meshes": [
+        "29f4a9ba-5abf-4207-b6cb-a2c9061f19e4@9fbe1"
+      ],
+      "skeletons": [],
+      "textures": [],
+      "materials": [],
+      "scenes": [
+        "29f4a9ba-5abf-4207-b6cb-a2c9061f19e4@260cf"
+      ]
+    }
+  }
+}

@@ -1,0 +1,75 @@
+{
+  "ver": "2.3.14",
+  "importer": "gltf",
+  "imported": true,
+  "uuid": "6d0156a6-a47a-4558-925d-3c1390b1f071",
+  "files": [],
+  "subMetas": {
+    "7e79c": {
+      "importer": "gltf-mesh",
+      "uuid": "6d0156a6-a47a-4558-925d-3c1390b1f071@7e79c",
+      "displayName": "",
+      "id": "7e79c",
+      "name": "Bus_Red.mesh",
+      "userData": {
+        "gltfIndex": 0,
+        "triangleCount": 748
+      },
+      "ver": "1.1.1",
+      "imported": true,
+      "files": [
+        ".bin",
+        ".json"
+      ],
+      "subMetas": {}
+    },
+    "1425e": {
+      "importer": "gltf-scene",
+      "uuid": "6d0156a6-a47a-4558-925d-3c1390b1f071@1425e",
+      "displayName": "",
+      "id": "1425e",
+      "name": "Bus_Red.prefab",
+      "userData": {
+        "gltfIndex": 0
+      },
+      "ver": "1.0.14",
+      "imported": true,
+      "files": [
+        ".json"
+      ],
+      "subMetas": {}
+    }
+  },
+  "userData": {
+    "imageMetas": [],
+    "lods": {
+      "enable": false,
+      "hasBuiltinLOD": false,
+      "options": [
+        {
+          "screenRatio": 0.25,
+          "faceCount": 1
+        },
+        {
+          "screenRatio": 0.125,
+          "faceCount": 0.25
+        },
+        {
+          "screenRatio": 0.01,
+          "faceCount": 0.1
+        }
+      ]
+    },
+    "assetFinder": {
+      "meshes": [
+        "6d0156a6-a47a-4558-925d-3c1390b1f071@7e79c"
+      ],
+      "skeletons": [],
+      "textures": [],
+      "materials": [],
+      "scenes": [
+        "6d0156a6-a47a-4558-925d-3c1390b1f071@1425e"
+      ]
+    }
+  }
+}

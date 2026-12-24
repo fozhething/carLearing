@@ -177,9 +177,9 @@
     },
     "_lscale": {
       "__type__": "cc.Vec3",
-      "x": 1.15,
-      "y": 1.05,
-      "z": 1.25
+      "x": 1,
+      "y": 1,
+      "z": 1
     },
     "_mobility": 0,
     "_layer": 1073741824,
@@ -224,9 +224,9 @@
     },
     "_lscale": {
       "__type__": "cc.Vec3",
-      "x": 1,
-      "y": 1,
-      "z": 1
+      "x": 1.15,
+      "y": 1.05,
+      "z": 1.25
     },
     "_mobility": 0,
     "_layer": 1073741824,
@@ -335,7 +335,7 @@
       "__id__": 11
     },
     "_mesh": {
-      "__uuid__": "b44bda0c-f4bf-4cb7-b7c5-acc4e7abf426@d1c9e",
+      "__uuid__": "4862b04b-29fb-4cb5-92e7-66fd8c6b898e@91ae0",
       "__expectedType__": "cc.Mesh"
     },
     "_shadowCastingMode": 0,
@@ -423,9 +423,9 @@
     },
     "_lscale": {
       "__type__": "cc.Vec3",
-      "x": 1.15,
-      "y": 1.05,
-      "z": 1.25
+      "x": 1,
+      "y": 1,
+      "z": 1
     },
     "_mobility": 0,
     "_layer": 1073741824,
@@ -470,9 +470,9 @@
     },
     "_lscale": {
       "__type__": "cc.Vec3",
-      "x": 1,
-      "y": 1,
-      "z": 1
+      "x": 1.15,
+      "y": 1.05,
+      "z": 1.25
     },
     "_mobility": 0,
     "_layer": 1073741824,
@@ -581,7 +581,7 @@
       "__id__": 21
     },
     "_mesh": {
-      "__uuid__": "f8edcdc1-7b5d-4f5f-b427-525f1343d842@d97cd",
+      "__uuid__": "5d20923d-aab0-49e5-802f-83f345864920@a6ca7",
       "__expectedType__": "cc.Mesh"
     },
     "_shadowCastingMode": 0,
@@ -669,9 +669,9 @@
     },
     "_lscale": {
       "__type__": "cc.Vec3",
-      "x": 1.15,
-      "y": 1.05,
-      "z": 1.25
+      "x": 1,
+      "y": 1,
+      "z": 1
     },
     "_mobility": 0,
     "_layer": 1073741824,
@@ -716,9 +716,9 @@
     },
     "_lscale": {
       "__type__": "cc.Vec3",
-      "x": 1,
-      "y": 1,
-      "z": 1
+      "x": 1.15,
+      "y": 1.05,
+      "z": 1.25
     },
     "_mobility": 0,
     "_layer": 1073741824,
@@ -827,7 +827,7 @@
       "__id__": 31
     },
     "_mesh": {
-      "__uuid__": "decaadd1-0ca8-4f4c-91f5-2209a58ef43f@90063",
+      "__uuid__": "eff64ecd-3e23-4273-bd4e-b8c7083e4561@ce70f",
       "__expectedType__": "cc.Mesh"
     },
     "_shadowCastingMode": 0,
@@ -915,9 +915,9 @@
     },
     "_lscale": {
       "__type__": "cc.Vec3",
-      "x": 1.15,
-      "y": 1.05,
-      "z": 1.25
+      "x": 1,
+      "y": 1,
+      "z": 1
     },
     "_mobility": 0,
     "_layer": 1073741824,
@@ -962,9 +962,9 @@
     },
     "_lscale": {
       "__type__": "cc.Vec3",
-      "x": 1,
-      "y": 1,
-      "z": 1
+      "x": 1.15,
+      "y": 1.05,
+      "z": 1.25
     },
     "_mobility": 0,
     "_layer": 1073741824,
@@ -1073,7 +1073,7 @@
       "__id__": 41
     },
     "_mesh": {
-      "__uuid__": "20ddeae6-aca3-42cd-8df3-24fd98b14db9@8414f",
+      "__uuid__": "0bde2f1d-4643-40e1-9162-80d0f3902911@d9b58",
       "__expectedType__": "cc.Mesh"
     },
     "_shadowCastingMode": 0,
@@ -1161,9 +1161,9 @@
     },
     "_lscale": {
       "__type__": "cc.Vec3",
-      "x": 1.15,
-      "y": 1.05,
-      "z": 1.25
+      "x": 1,
+      "y": 1,
+      "z": 1
     },
     "_mobility": 0,
     "_layer": 1073741824,
@@ -1208,9 +1208,9 @@
     },
     "_lscale": {
       "__type__": "cc.Vec3",
-      "x": 1,
-      "y": 1,
-      "z": 1
+      "x": 1.15,
+      "y": 1.05,
+      "z": 1.25
     },
     "_mobility": 0,
     "_layer": 1073741824,
@@ -1319,7 +1319,7 @@
       "__id__": 51
     },
     "_mesh": {
-      "__uuid__": "5e6af459-2a32-4e27-9f3f-39677fea0195@07bae",
+      "__uuid__": "a6c077f7-a60b-4c91-a643-909573c6ea72@ebc73",
       "__expectedType__": "cc.Mesh"
     },
     "_shadowCastingMode": 0,
@@ -1407,9 +1407,9 @@
     },
     "_lscale": {
       "__type__": "cc.Vec3",
-      "x": 1.15,
-      "y": 1.05,
-      "z": 1.25
+      "x": 1,
+      "y": 1,
+      "z": 1
     },
     "_mobility": 0,
     "_layer": 1073741824,
@@ -1454,9 +1454,9 @@
     },
     "_lscale": {
       "__type__": "cc.Vec3",
-      "x": 1,
-      "y": 1,
-      "z": 1
+      "x": 1.15,
+      "y": 1.05,
+      "z": 1.25
     },
     "_mobility": 0,
     "_layer": 1073741824,
@@ -1565,7 +1565,7 @@
       "__id__": 61
     },
     "_mesh": {
-      "__uuid__": "e3db3117-e07a-4871-955c-c3e0fcf2bdfc@7b895",
+      "__uuid__": "36960f97-4051-4b2f-ab47-082d909bf4e1@db11d",
       "__expectedType__": "cc.Mesh"
     },
     "_shadowCastingMode": 0,
@@ -1653,9 +1653,9 @@
     },
     "_lscale": {
       "__type__": "cc.Vec3",
-      "x": 1.15,
-      "y": 1.05,
-      "z": 1.25
+      "x": 1,
+      "y": 1,
+      "z": 1
     },
     "_mobility": 0,
     "_layer": 1073741824,
@@ -1700,9 +1700,9 @@
     },
     "_lscale": {
       "__type__": "cc.Vec3",
-      "x": 1,
-      "y": 1,
-      "z": 1
+      "x": 1.15,
+      "y": 1.05,
+      "z": 1.25
     },
     "_mobility": 0,
     "_layer": 1073741824,
@@ -1811,7 +1811,7 @@
       "__id__": 71
     },
     "_mesh": {
-      "__uuid__": "87caf802-095f-4f7c-bdf4-d751154ec07f@2baaa",
+      "__uuid__": "93220521-2ab7-48f0-93a3-79c7fffe3bd8@dca57",
       "__expectedType__": "cc.Mesh"
     },
     "_shadowCastingMode": 0,
@@ -1899,9 +1899,9 @@
     },
     "_lscale": {
       "__type__": "cc.Vec3",
-      "x": 1.15,
-      "y": 1.05,
-      "z": 1.25
+      "x": 1,
+      "y": 1,
+      "z": 1
     },
     "_mobility": 0,
     "_layer": 1073741824,
@@ -1946,9 +1946,9 @@
     },
     "_lscale": {
       "__type__": "cc.Vec3",
-      "x": 1,
-      "y": 1,
-      "z": 1
+      "x": 1.15,
+      "y": 1.05,
+      "z": 1.25
     },
     "_mobility": 0,
     "_layer": 1073741824,
@@ -2057,7 +2057,7 @@
       "__id__": 81
     },
     "_mesh": {
-      "__uuid__": "1277064b-5bcb-494a-a3a8-e962b9415011@dc2e2",
+      "__uuid__": "29f4a9ba-5abf-4207-b6cb-a2c9061f19e4@9fbe1",
       "__expectedType__": "cc.Mesh"
     },
     "_shadowCastingMode": 0,
@@ -2232,7 +2232,7 @@
     "node": {
       "__id__": 85
     },
-    "_enabled": true,
+    "_enabled": false,
     "__prefab": {
       "__id__": 87
     },
@@ -2353,7 +2353,7 @@
     "node": {
       "__id__": 90
     },
-    "_enabled": true,
+    "_enabled": false,
     "__prefab": {
       "__id__": 92
     },
@@ -2474,7 +2474,7 @@
     "node": {
       "__id__": 95
     },
-    "_enabled": true,
+    "_enabled": false,
     "__prefab": {
       "__id__": 97
     },
@@ -2595,7 +2595,7 @@
     "node": {
       "__id__": 100
     },
-    "_enabled": true,
+    "_enabled": false,
     "__prefab": {
       "__id__": 102
     },
