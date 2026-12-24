@@ -1,5 +1,6 @@
 // 车位视觉：8 个 slot 节点的状态（locked / empty / inuse）、锁图标、车位锚点、停车挂载
 import { Node, Vec3 } from 'cc';
+import { PARKING_GROUND_Y, PARKING_ROT_Y } from './GameConstants';
 import { ParkingSlotState } from './GameTypes';
 
 export class ParkingsView {
@@ -61,7 +62,8 @@ export class ParkingsView {
     if (!slot || !slot.isValid || !carNode || !carNode.isValid) return;
     carNode.setParent(slot, true);
     const anchor = this.getAnchorWorldPos(index);
-    carNode.setWorldPosition(anchor.x, anchor.y, anchor.z);
+    carNode.setWorldPosition(anchor.x, PARKING_GROUND_Y, anchor.z);
+    carNode.setRotationFromEuler(0, PARKING_ROT_Y, 0);
   }
 
   removeCarNode(index: number, carNode: Node | null): void {

@@ -208,12 +208,22 @@ test('interactionGuard 返回 true 时拦截触摸；选直升机模式跳过车
   assert.equal(mock.raycastQueue.length, 0);
 });
 
-test('演员到达上车点：BoardView.tick 驱动 RoleLine，回调 onRoleReady', async () => {
-  const { board, spy } = await setupBoard();
+test('演员到达上车点：BoardView.tick 驱动 RoleLine（从第一个门走 L 形路径），回调 onRoleReady', async () => {
+  const { board, spy, scene } = await setupBoard();
   assert.equal(spy.roleReady, 0);
+  const front = scene.getChildByName('Roles')!.children[0];
+  assert.equal(front.getPosition().x, -10, '角色应从第一个门内 (x=-10) 出现');
   board.tick(2);
+  assert.equal(spy.roleReady, 0, '2s 尚不足以走完门列 + 前排');
+  approx(front.getPosition().z, 0.2, 1e-5); // 先沿门列走到 z=0.2
+  approx(front.getPosition().x, -8.2, 1e-5); // 剩余 1.8 已开始沿 +x 走向上车点
+  assert.equal(front.eulerAngles.y, 90, '进入前排后转向 +x');
+  board.tick(3);
   assert.equal(spy.roleReady, 1);
   assert.equal(board.isRoleFrontReady(), true);
+  const p = front.getPosition();
+  approx(p.x, 0);
+  approx(p.z, 0.2);
   board.tick(1);
   assert.equal(spy.roleReady, 1, '同一到达只通知一次');
 });
@@ -235,6 +245,8 @@ test('playMoveToParking：车移动并挂载到车位锚点、切换停车视觉
   const wp = node.getWorldPosition();
   approx(wp.x, anchor.x);
   approx(wp.z, anchor.z);
+  approx(wp.y, 0.1, 1e-5); // 落在地面，不再被抬到车位贴图平面 y=0.5
+  approx(node.eulerAngles.y, -30, 1e-4); // 与车位贴图长轴对齐、车头朝向道路
   const view = board.getCarView('c0')!;
   assert.equal(view.isParkedVisual, true);
   assert.equal(node.getChildByName('arrow')!.active, false);
@@ -283,6 +295,8 @@ test('playBlocked 安全执行；playGarageDispense 更新数量并把车放到�
   const anchor7 = board.getParkingsView().getAnchorWorldPos(7);
   approx(c0.getWorldPosition().x, anchor7.x);
   approx(c0.getWorldPosition().z, anchor7.z);
+  approx(c0.getWorldPosition().y, 0.1, 1e-5);
+  approx(c0.eulerAngles.y, -30, 1e-4);
   assert.equal(scene.getChildByPath('helicopterPoint/helicopter')!.active, false);
   assert.equal(board.isAnimating(), false);
 
@@ -314,6 +328,51 @@ test('applyCarColors / setSlotState / refreshRoles / clearLevel', async () => {
   assert.equal(board.getCarNode('c0'), null);
   assert.equal(board.getGarageView('g0'), null);
   assert.equal(board.getRoleLine(), null);
+});
+
+test('对象池与资源缓存：clearLevel 回收车辆/角色节点，重建同关复用节点且不重复加载资源', async () => {
+  const { board, scene, cfg } = await setupBoard();
+  const oldCar = board.getCarNode('c0')!;
+  const oldRole = scene.getChildByName('Roles')!.children[0];
+  const oldRoleNodes = scene.getChildByName('Roles')!.children.slice();
+  const oldNodes = new Set<Node>([oldCar, oldRole, ...oldRoleNodes]);
+  for (const id of ['c1', 'c2', 'c3']) oldNodes.add(board.getCarNode(id)!);
+  const carBundlesLoads = getMock().bundles.get('CarColorsCars').loads.length;
+  const charBundlesLoads = getMock().bundles.get('CarColorsCharacter').loads.length;
+  assert.equal(carBundlesLoads, 4);
+  assert.equal(charBundlesLoads, 9);
+
+  board.clearLevel();
+  assert.equal(scene.getChildByName('Levels')!.children.length, 0);
+  assert.equal(scene.getChildByName('Roles')!.children.length, 0);
+  const pool = scene.getChildByName('BoardPool')!;
+  assert.ok(pool, '应创建对象池容器隐藏回收节点');
+  assert.equal(pool.active, false);
+  assert.ok(pool.children.length >= 4 + 24, '车辆与角色节点应回收到对象池');
+
+  // 重建同关：完全复用池中节点，且不再请求资源
+  const model2 = new GameModel();
+  model2.initLevel(cfg);
+  await board.buildLevel(cfg, model2);
+  assert.equal(getMock().bundles.get('CarColorsCars').loads.length, carBundlesLoads, '不应重复加载车辆预制体');
+  assert.equal(getMock().bundles.get('CarColorsCharacter').loads.length, charBundlesLoads, '不应重复加载角色资源/材质');
+  assert.equal(scene.getChildByName('Levels')!.children.length, cfg.cars.length);
+  assert.equal(scene.getChildByName('Roles')!.children.length, 24);
+  assert.equal(scene.getChildByName('BoardPool')!.children.length, 0, '池中节点应全部复用');
+  const newCars = ['c0', 'c1', 'c2', 'c3'].map((id) => board.getCarNode(id)!);
+  for (const n of newCars) {
+    assert.ok(n && n.isValid);
+    assert.ok(oldNodes.has(n), '新关卡应复用上一关回收的节点');
+  }
+  assert.equal(board.getCarView('c0')!.color, cfg.cars[0].color);
+  assert.equal(board.getCarView('c0')!.isParkedVisual, false);
+  assert.equal(newCars[0].getChildByName('arrow')!.active, true);
+  const newRoles = scene.getChildByName('Roles')!.children.slice();
+  for (const n of newRoles) assert.ok(oldNodes.has(n), '角色节点也应复用');
+  const newRole = newRoles[0];
+  assert.equal(newRole.getPosition().x, -10);
+  assert.equal(newRole.getPosition().z, -6);
+  assert.equal(newRole.active, true);
 });
 
 test('onDestroy 注销 input 监听，后续触摸不再回调', async () => {

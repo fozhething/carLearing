@@ -19,8 +19,17 @@ export class RoleView extends Component {
   private _color: CarColor | null = null;
   private _status: RoleStatus = '';
 
+  /** 8 个颜色材质是否都已缓存 */
+  static hasAllMaterials(): boolean {
+    for (let i = 0; i < CAR_COLORS.length; i++) {
+      if (!RoleView._materials.has(CAR_COLORS[i])) return false;
+    }
+    return true;
+  }
+
   /** 预加载 8 个角色颜色材质并缓存（Root 启动/BoardView 建关时调用） */
   static async preloadMaterials(): Promise<void> {
+    if (RoleView.hasAllMaterials()) return;
     const tasks: Array<Promise<void>> = [];
     for (let i = 0; i < CAR_COLORS.length; i++) {
       const color = CAR_COLORS[i];

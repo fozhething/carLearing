@@ -13,13 +13,14 @@ import {
   PhysicsSystem,
   Prefab,
   tween,
+  Tween,
   Vec3,
 } from 'cc';
 import { AssetsManager } from '../core/AssetsManager';
 import { CAR_SPECS } from './CarSpecs';
 import { CarView } from './CarView';
 import { GarageView } from './GarageView';
-import { ROAD_BOUNDS } from './GameConstants';
+import { MAX_VISIBLE_ROLES, PARKING_GROUND_Y, ROAD_BOUNDS } from './GameConstants';
 import { GameModel, CarState } from './GameModel';
 import { carForward, rayToBounds } from './GameRules';
 import { CarColor, LevelConfig, ParkingSlotState } from './GameTypes';
@@ -52,6 +53,7 @@ export interface BoardDeps {
 interface CarEntry {
   node: Node;
   view: CarView;
+  type: string;
 }
 
 @ccclass('BoardView')
@@ -72,6 +74,11 @@ export class BoardView extends Component {
   private _roleLine: RoleLine | null = null;
   private _prefabs: Record<string, Prefab> = {};
   private _charPrefab: Prefab | null = null;
+  private _prefabsReady = false;
+  // 对象池：车按车型复用、角色按队列复用，避免每次进关重复 instantiate 大量节点
+  private _poolRoot: Node | null = null;
+  private _carPool: Record<string, Node[]> = {};
+  private _rolePool: Node[] = [];
 
   private _buildToken = 0;
   private _animating = false;
@@ -118,6 +125,90 @@ export class BoardView extends Component {
       this._roleLine.clear();
       this._roleLine = null;
     }
+    if (this._poolRoot && this._poolRoot.isValid) this._poolRoot.destroy();
+    this._poolRoot = null;
+    this._carPool = {};
+    this._rolePool = [];
+  }
+
+  // -------------------------------------------------------------------------
+  // 对象池（跨关卡复用车辆/角色节点）
+  // -------------------------------------------------------------------------
+  private _ensurePoolRoot(): Node | null {
+    if (this._poolRoot && this._poolRoot.isValid) return this._poolRoot;
+    if (!this.node || !this.node.isValid) return null;
+    const root = new Node('BoardPool');
+    root.active = false;
+    this.node.addChild(root);
+    this._poolRoot = root;
+    return root;
+  }
+
+  private _stopTweens(node: Node): void {
+    const t: any = Tween;
+    if (t && typeof t.stopAllByTarget === 'function') {
+      try {
+        t.stopAllByTarget(node);
+      } catch (e) {
+        /* ignore */
+      }
+    }
+  }
+
+  private _takePooledCar(type: string): Node | null {
+    const list = this._carPool[type];
+    if (!list) return null;
+    while (list.length > 0) {
+      const node = list.pop() as Node;
+      if (node && node.isValid) return node;
+    }
+    return null;
+  }
+
+  private _recycleCarNode(node: Node, type: string): void {
+    if (!node || !node.isValid) return;
+    this._stopTweens(node);
+    // 清空已入座的乘客节点，避免复用时带到新车
+    const seats = node.getChildByName('Seets');
+    if (seats) {
+      for (let i = seats.children.length - 1; i >= 0; i--) {
+        const child = seats.children[i];
+        if (!child || !child.isValid) continue;
+        child.removeFromParent();
+        child.destroy();
+      }
+    }
+    const root = this._ensurePoolRoot();
+    if (!root) {
+      node.destroy();
+      return;
+    }
+    const list = this._carPool[type] || (this._carPool[type] = []);
+    node.setParent(root, false);
+    node.active = false;
+    list.push(node);
+  }
+
+  private _recycleRoleNode(node: Node): void {
+    if (!node || !node.isValid) return;
+    this._stopTweens(node);
+    const root = this._ensurePoolRoot();
+    if (!root || this._rolePool.length >= MAX_VISIBLE_ROLES) {
+      node.destroy();
+      return;
+    }
+    node.setParent(root, false);
+    node.active = false;
+    this._rolePool.push(node);
+  }
+
+  private _recycleAllCars(): void {
+    this._carViews.forEach((entry) => {
+      if (entry.node && entry.node.isValid) this._recycleCarNode(entry.node, entry.type);
+    });
+    this._carViews.clear();
+    this._nodeToCarId.clear();
+    this._garageViews.clear();
   }
 
   // -------------------------------------------------------------------------
@@ -128,19 +219,23 @@ export class BoardView extends Component {
     this._model = model;
     if (callbacks) this._callbacks = Object.assign({}, this._callbacks, callbacks);
 
-    const loaded = await Promise.all([
-      AssetsManager.loadPrefab('CarColorsCars', 'Sedan'),
-      AssetsManager.loadPrefab('CarColorsCars', 'Bus'),
-      AssetsManager.loadPrefab('CarColorsCars', 'Minivan'),
-      AssetsManager.loadPrefab('CarColorsCars', 'carbox'),
-      AssetsManager.loadPrefab('CarColorsCharacter', 'character_man'),
-      RoleView.preloadMaterials(),
-    ]);
-    // 过期构建直接丢弃（切关/重开/关闭）
-    if (token !== this._buildToken || !this.node || !this.node.isValid) return;
+    // 预制体/材质首次加载后缓存：后续切关/重开直接同步复用，避免每次进关重复异步等待
+    if (!this._prefabsReady || !this._charPrefab || !RoleView.hasAllMaterials()) {
+      const loaded = await Promise.all([
+        AssetsManager.loadPrefab('CarColorsCars', 'Sedan'),
+        AssetsManager.loadPrefab('CarColorsCars', 'Bus'),
+        AssetsManager.loadPrefab('CarColorsCars', 'Minivan'),
+        AssetsManager.loadPrefab('CarColorsCars', 'carbox'),
+        AssetsManager.loadPrefab('CarColorsCharacter', 'character_man'),
+        RoleView.preloadMaterials(),
+      ]);
+      // 过期构建直接丢弃（切关/重开/关闭）
+      if (token !== this._buildToken || !this.node || !this.node.isValid) return;
 
-    this._prefabs = { Sedan: loaded[0] as Prefab, Bus: loaded[1] as Prefab, Minivan: loaded[2] as Prefab, carbox: loaded[3] as Prefab };
-    this._charPrefab = loaded[4] as Prefab;
+      this._prefabs = { Sedan: loaded[0] as Prefab, Bus: loaded[1] as Prefab, Minivan: loaded[2] as Prefab, carbox: loaded[3] as Prefab };
+      this._charPrefab = loaded[4] as Prefab;
+      this._prefabsReady = true;
+    }
 
     this._resetBoard();
     const levelsRoot = this._levelsRoot;
@@ -155,7 +250,7 @@ export class BoardView extends Component {
         levelsRoot.addChild(created.node);
         created.node.setPosition(car.x, 0, car.z);
         created.node.setRotationFromEuler(0, car.rotY, 0);
-        this._registerCar(car.id, created.node, created.view);
+        this._registerCar(car.id, created.node, created.view, created.type);
       }
     }
 
@@ -180,7 +275,7 @@ export class BoardView extends Component {
           if (!mCar) return null;
           const created = this._createCarNode(mCar);
           if (!created) return null;
-          this._registerCar(id, created.node, created.view);
+          this._registerCar(id, created.node, created.view, created.type);
           return created.node;
         });
       }
@@ -190,6 +285,7 @@ export class BoardView extends Component {
     this._roleLine = new RoleLine({
       rolesRoot: this._rolesRoot,
       spawnRole: () => this._spawnRoleNode(),
+      recycleRole: (node) => this._recycleRoleNode(node),
       onFrontReady: () => {
         if (this._callbacks.onRoleReady) this._callbacks.onRoleReady();
       },
@@ -203,24 +299,40 @@ export class BoardView extends Component {
       console.warn('[BoardView] 缺少车辆预制体:', car.type);
       return null;
     }
-    const node = instantiate(prefab) as Node | null;
+    let node = this._takePooledCar(car.type);
+    if (!node) node = instantiate(prefab) as Node | null;
     if (!node) return null;
     node.name = `car_${car.id}`;
-    const view = node.addComponent(CarView);
+    node.active = true;
+    node.setRotationFromEuler(0, 0, 0);
+    const view = node.getComponent(CarView) || node.addComponent(CarView);
     view.init(car);
-    return { node, view };
+    return { node, view, type: car.type };
   }
 
-  private _registerCar(carId: string, node: Node, view: CarView): void {
-    this._carViews.set(carId, { node, view });
+  private _registerCar(carId: string, node: Node, view: CarView, type: string): void {
+    this._carViews.set(carId, { node, view, type });
     this._nodeToCarId.set(node, carId);
   }
 
   private _spawnRoleNode(): Node | null {
-    if (!this._charPrefab) return null;
-    const node = instantiate(this._charPrefab) as Node | null;
-    if (!node) return null;
+    let node: Node | null = null;
+    while (this._rolePool.length > 0) {
+      const pooled = this._rolePool.pop() as Node;
+      if (pooled && pooled.isValid) {
+        node = pooled;
+        break;
+      }
+    }
+    if (!node) {
+      if (!this._charPrefab) return null;
+      node = instantiate(this._charPrefab) as Node | null;
+      if (!node) return null;
+    }
     node.name = 'role';
+    node.active = true;
+    node.setRotationFromEuler(0, 0, 0);
+    node.setScale(1, 1, 1);
     return node;
   }
 
@@ -231,10 +343,9 @@ export class BoardView extends Component {
   }
 
   private _resetBoard(): void {
+    // 先把车辆节点回收到对象池（从 Levels/车位/车库中摘出），再销毁剩余关卡节点
+    this._recycleAllCars();
     this._destroyLevelNodes();
-    this._carViews.clear();
-    this._nodeToCarId.clear();
-    this._garageViews.clear();
     if (this._roleLine) {
       this._roleLine.clear();
       this._roleLine = null;
@@ -246,10 +357,8 @@ export class BoardView extends Component {
 
   clearLevel(): void {
     this._buildToken++;
+    this._recycleAllCars();
     this._destroyLevelNodes();
-    this._carViews.clear();
-    this._nodeToCarId.clear();
-    this._garageViews.clear();
     if (this._roleLine) {
       this._roleLine.clear();
       this._roleLine = null;
@@ -341,6 +450,7 @@ export class BoardView extends Component {
       if (onDone) onDone();
       return;
     }
+    const token = this._buildToken;
     const node = entry.node;
     const anchor = this._parkingsView.getAnchorWorldPos(slotIndex);
     const points: Vec3[] = [];
@@ -358,10 +468,12 @@ export class BoardView extends Component {
         points.push(new Vec3(cp.x, 0.1, cp.z));
       }
     }
-    points.push(new Vec3(anchor.x, 0.1, anchor.z));
+    points.push(new Vec3(anchor.x, PARKING_GROUND_Y, anchor.z));
 
     this._animating = true;
     entry.view.playMove(points, () => {
+      // 过期构建（切关/重开/关闭）的回调直接丢弃，避免污染新关卡
+      if (token !== this._buildToken) return;
       this._animating = false;
       if (this._parkingsView.getSlotNode(slotIndex)) {
         this._parkingsView.addCarNode(slotIndex, node);
@@ -372,6 +484,7 @@ export class BoardView extends Component {
   }
 
   playBoardRole(carId: string, seatIndex: number, onDone?: () => void): void {
+    const token = this._buildToken;
     const entry = this._carViews.get(carId);
     const roleNode = this._roleLine ? this._roleLine.consumeFront() : null;
     if (!entry || !entry.node || !entry.view) {
@@ -380,11 +493,13 @@ export class BoardView extends Component {
       return;
     }
     entry.view.addPassenger(roleNode, seatIndex, () => {
+      if (token !== this._buildToken) return;
       if (onDone) onDone();
     });
   }
 
   playCarExit(carId: string, onDone?: () => void): void {
+    const token = this._buildToken;
     const entry = this._carViews.get(carId);
     if (!entry || !entry.node || !entry.node.isValid) {
       this._carViews.delete(carId);
@@ -392,6 +507,7 @@ export class BoardView extends Component {
       return;
     }
     entry.view.playExit(() => {
+      if (token !== this._buildToken) return;
       const n = entry.node;
       this._carViews.delete(carId);
       this._nodeToCarId.delete(n);
@@ -401,6 +517,7 @@ export class BoardView extends Component {
   }
 
   playGarageDispense(garageId: string, carId: string, remaining: number, onDone?: () => void): void {
+    const token = this._buildToken;
     const gv = this._garageViews.get(garageId);
     if (gv) gv.setNumber(remaining);
     const entry = this._carViews.get(carId);
@@ -410,6 +527,7 @@ export class BoardView extends Component {
     }
     entry.node.active = true;
     gv.playDispense(entry.node, () => {
+      if (token !== this._buildToken) return;
       if (this.node && this.node.isValid && onDone) onDone();
     });
   }
@@ -420,9 +538,10 @@ export class BoardView extends Component {
       if (onDone) onDone();
       return;
     }
+    const token = this._buildToken;
     const node = entry.node;
     const target = this._parkingsView.getAnchorWorldPos(7);
-    const land = new Vec3(target.x, 0.1, target.z);
+    const land = new Vec3(target.x, PARKING_GROUND_Y, target.z);
     const heli = this._helicopterRoot;
     if (heli) {
       heli.active = true;
@@ -442,12 +561,9 @@ export class BoardView extends Component {
     tween(node)
       .to(0.4, { worldPosition: land })
       .call(() => {
+        if (token !== this._buildToken) return;
         this._animating = false;
-        const slot7 = this._parkingsView.getSlotNode(7);
-        if (slot7 && node && node.isValid) {
-          node.setParent(slot7, true);
-          node.setWorldPosition(target.x, target.y, target.z);
-        }
+        this._parkingsView.addCarNode(7, node);
         if (entry.view && entry.view.node) entry.view.setParkedVisual();
         if (this.node && this.node.isValid && onDone) onDone();
       })

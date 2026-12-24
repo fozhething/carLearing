@@ -9,3 +9,6 @@ export const LEVEL_ORIGIN = { x: 0, z: 15 }; // Scene/Levels 的位置；配置�
 export const ROAD_BOUNDS = { minX: -10, maxX: 10, minZ: 3.02 - 15, maxZ: 31.41 - 15 };
 export const DEFAULT_LEVEL = 1;
 export const MAX_LEVEL = 100;
+// 车位停放时的世界 y 与朝向（与车位贴图 60° 旋转的长轴对齐；车头朝向道路）
+export const PARKING_GROUND_Y = 0.1;
+export const PARKING_ROT_Y = -30;

@@ -46,7 +46,7 @@ function colorOf(node: Node): CarColor | null {
   return v ? v.color : null;
 }
 
-test('sync：最多显示 31 个角色（MAX_VISIBLE_ROLES），颜色顺序与队列一致，出生位置 z = -6 - index*2', () => {
+test('sync：最多显示 31 个角色（MAX_VISIBLE_ROLES），颜色顺序一致，出生在第一个门内 (-10, -6-index*2)', () => {
   const queue: CarColor[] = [];
   const palette: CarColor[] = ['Blue', 'Green', 'Red', 'White', 'Yellow', 'Pink', 'Purple', 'Brown'];
   for (let i = 0; i < 40; i++) queue.push(palette[i % palette.length]);
@@ -57,47 +57,76 @@ test('sync：最多显示 31 个角色（MAX_VISIBLE_ROLES），颜色顺序与�
   for (let i = 0; i < 31; i++) {
     assert.equal(colorOf(nodes[i]), queue[i], `第 ${i} 个角色颜色`);
     assert.equal(nodes[i].active, true);
+    assert.equal(nodes[i].getPosition().x, -10, `第 ${i} 个角色出生 x`);
     assert.equal(nodes[i].getPosition().z, -6 - i * 2, `第 ${i} 个角色出生 z`);
   }
   assert.equal(line.isFrontReady(), false);
 });
 
-test('update：队首走到 (0,0,0.2) 触发一次 onFrontReady；后续角色前移到各自目标位', () => {
+test('targetPosition：前 8 个沿 x 横排（间距 1.4），其余沿门口列 (-10) 向门内排', () => {
+  const close = (actual: { x: number; z: number }, ex: number, ez: number) => {
+    assert.ok(Math.abs(actual.x - ex) < 1e-6, `x 期望 ${ex}，实际 ${actual.x}`);
+    assert.ok(Math.abs(actual.z - ez) < 1e-6, `z 期望 ${ez}，实际 ${actual.z}`);
+  };
+  close(RoleLine.targetPosition(0), 0, 0.2);
+  close(RoleLine.targetPosition(1), -1.4, 0.2);
+  close(RoleLine.targetPosition(7), -9.8, 0.2);
+  close(RoleLine.targetPosition(8), -10, 0.2 - 0.8);
+  close(RoleLine.targetPosition(14), -10, 0.2 - 7 * 0.8);
+  assert.equal(RoleLine.targetZ(2), 0.2);
+});
+
+test('update：队首沿 L 形路径走到 (0,0,0.2) 触发一次 onFrontReady；后续角色到各自排队位并转向 +x', () => {
   const { line, ready } = makeLine(['Blue', 'Red', 'Green'], 4);
   const nodes = line.getNodes();
-  // 前端从 -6 出发，速度 4/s：dt=2 → +8 → clamp 到 0.2
-  line.update(2);
-  assert.ok(Math.abs(nodes[0].getPosition().z - 0.2) < 1e-6, `front z=${nodes[0].getPosition().z}`);
+  // 速度 4/s，dt=5 → 步长 20：队首先 z 6.2 再 x 10，总 16.2 到达 (0,0.2)
+  line.update(5);
+  const p0 = nodes[0].getPosition();
+  assert.ok(Math.abs(p0.x - 0) < 1e-6, `front x=${p0.x}`);
+  assert.ok(Math.abs(p0.z - 0.2) < 1e-6, `front z=${p0.z}`);
   assert.equal(ready.length, 1);
   assert.equal(line.isFrontReady(), true);
-  // 第 2 个角色目标 -1.3：-8 + 8 = 0 → clamp 到 -1.3
-  assert.ok(Math.abs(nodes[1].getPosition().z - -1.3) < 1e-6, `n1 z=${nodes[1].getPosition().z}`);
-  // 第 3 个角色目标 -2.8：-10 + 8 = -2 → clamp 到 -2.8
-  assert.ok(Math.abs(nodes[2].getPosition().z - -2.8) < 1e-6, `n2 z=${nodes[2].getPosition().z}`);
+  assert.ok(Math.abs(nodes[0].eulerAngles.y - 90) < 1e-4, '前排角色朝向 +x');
+
+  // 第 2 个目标 (-1.4, 0.2)：出生 (-10,-8)，先 z 8.2 再 x 8.6
+  const p1 = nodes[1].getPosition();
+  assert.ok(Math.abs(p1.x - -1.4) < 1e-6, `n1 x=${p1.x}`);
+  assert.ok(Math.abs(p1.z - 0.2) < 1e-6, `n1 z=${p1.z}`);
+  // 第 3 个目标 (-2.8, 0.2)
+  const p2 = nodes[2].getPosition();
+  assert.ok(Math.abs(p2.x - -2.8) < 1e-6, `n2 x=${p2.x}`);
+  assert.ok(Math.abs(p2.z - 0.2) < 1e-6, `n2 z=${p2.z}`);
 
   // 再次 update 不会重复通知
   line.update(1);
   assert.equal(ready.length, 1);
-  assert.ok(Math.abs(nodes[0].getPosition().z - 0.2) < 1e-6, `front z after=${nodes[0].getPosition().z}`);
-  assert.ok(Math.abs(nodes[2].getPosition().z - -2.8) < 1e-6, `n2 z after=${nodes[2].getPosition().z}`);
+  const p0b = nodes[0].getPosition();
+  assert.ok(Math.abs(p0b.x) < 1e-6 && Math.abs(p0b.z - 0.2) < 1e-6);
 });
 
-test('update：分步走位（每帧 dt 小）也能逐渐到达并只通知一次', () => {
+test('update：分步走位（每帧 dt 小）也能沿门列→前排逐步到达并只通知一次', () => {
   const { line, ready } = makeLine(['Blue'], 4);
   const front = line.getFrontNode()!;
-  line.update(0.5); // -6 -> -4
+  line.update(0.5); // (-10,-6) → (-10,-4)
+  assert.ok(Math.abs(front.getPosition().x - -10) < 1e-6);
   assert.ok(Math.abs(front.getPosition().z - -4) < 1e-6);
   assert.equal(ready.length, 0);
-  for (let i = 0; i < 20; i++) line.update(0.1);
+  // 继续 2s：z 先到 0.2，剩余步长开始沿 +x 走
+  line.update(2);
+  assert.ok(Math.abs(front.getPosition().z - 0.2) < 1e-6);
+  assert.ok(front.getPosition().x > -10 && front.getPosition().x < 0);
+  assert.equal(ready.length, 0);
+  for (let i = 0; i < 30; i++) line.update(0.1);
+  assert.ok(Math.abs(front.getPosition().x - 0) < 1e-6);
   assert.ok(Math.abs(front.getPosition().z - 0.2) < 1e-6);
   assert.equal(ready.length, 1);
   line.update(0.1);
   assert.equal(ready.length, 1);
 });
 
-test('consumeFront：取走队首并重置到达状态；sync 更新剩余角色颜色，新队首再次走到上车点触发回调', () => {
+test('consumeFront：取走队首并重置到达状态；后续角色向右补齐车位，新队首触发回调', () => {
   const { root, line, ready } = makeLine(['Blue', 'Red', 'Green']);
-  line.update(2);
+  line.update(5);
   assert.equal(ready.length, 1);
   const nodes = line.getNodes();
 
@@ -113,9 +142,13 @@ test('consumeFront：取走队首并重置到达状态；sync 更新剩余角色
   assert.equal(colorOf(line.getNodes()[0]), 'Red');
   assert.equal(colorOf(line.getNodes()[1]), 'Green');
 
+  // 原 index1 (-1.4,0.2) → 新 index0 (0,0.2)；原 index2 (-2.8,0.2) → 新 index1 (-1.4,0.2)
   line.update(2);
   assert.equal(ready.length, 2, '新队首到达后应再次触发 onFrontReady');
-  assert.ok(Math.abs(line.getNodes()[0].getPosition().z - 0.2) < 1e-6);
+  const p0 = line.getNodes()[0].getPosition();
+  assert.ok(Math.abs(p0.x) < 1e-6 && Math.abs(p0.z - 0.2) < 1e-6, `new front=(${p0.x},${p0.z})`);
+  const p1 = line.getNodes()[1].getPosition();
+  assert.ok(Math.abs(p1.x - -1.4) < 1e-6 && Math.abs(p1.z - 0.2) < 1e-6);
 });
 
 test('sync：队列变化时更新颜色；节点不足时补建、过多时销毁多余节点', () => {
@@ -132,14 +165,16 @@ test('sync：队列变化时更新颜色；节点不足时补建、过多时销�
   assert.equal(colorOf(line.getNodes()[0]), 'Yellow');
   assert.equal(colorOf(line.getNodes()[1]), 'Pink');
   assert.equal(colorOf(line.getNodes()[2]), 'Brown');
-  // 新节点出生位置
+  // 新节点出生位置：第一个门内
+  assert.equal(line.getNodes()[1].getPosition().x, -10);
   assert.equal(line.getNodes()[1].getPosition().z, -8);
+  assert.equal(line.getNodes()[2].getPosition().x, -10);
   assert.equal(line.getNodes()[2].getPosition().z, -10);
 });
 
-test('sync([]) 清空角色并重置到达状态；clear 销毁全部节点', () => {
+test('sync([]) 清空角色并重置到达状态；clear 销毁全部节点；支持 recycleRole 回收', () => {
   const { root, line, ready } = makeLine(['Blue', 'Red']);
-  line.update(2);
+  line.update(5);
   assert.equal(ready.length, 1);
   line.sync([]);
   assert.equal(line.count, 0);
@@ -154,6 +189,23 @@ test('sync([]) 清空角色并重置到达状态；clear 销毁全部节点', ()
   assert.equal(nodes[1].isValid, false);
   assert.doesNotThrow(() => line.update(1));
   assert.equal(line.consumeFront(), null);
+
+  // 自定义 recycleRole：缩短/清空时交给回收回调而不是销毁
+  const recycled: Node[] = [];
+  const root2 = new Node('Roles');
+  const line2 = new RoleLine({
+    rolesRoot: root2,
+    spawnRole: () => new Node('role'),
+    recycleRole: (n) => recycled.push(n),
+  });
+  line2.sync(['Blue', 'Red', 'Green']);
+  const n0 = line2.getNodes()[0];
+  line2.sync(['Blue']);
+  assert.equal(recycled.length, 2, '缩短时回收 2 个');
+  line2.clear();
+  assert.equal(recycled.length, 3, '清空时再回收 1 个');
+  assert.equal(n0.isValid, true, '回收模式下不销毁节点');
+  assert.equal(root2.children.length, 0);
 });
 
 test('sync 支持自定义 maxVisible；空队列 update 无副作用', () => {
@@ -163,6 +215,4 @@ test('sync 支持自定义 maxVisible；空队列 update 无副作用', () => {
   const colors: CarColor[] = ['Blue', 'Green', 'Red', 'White', 'Yellow', 'Pink'];
   line.sync(colors, 5);
   assert.equal(line.count, 5);
-  assert.equal(RoleLine.targetZ(0), 0.2);
-  assert.equal(RoleLine.targetZ(2), 0.2 - 3);
 });

@@ -1,6 +1,7 @@
 // 场景唯一入口（挂在场景 Scene 节点）：初始化基础设施并驱动加载进度 → 打开首页
 import { _decorator, AudioSource, Component, find, Label, Node, ProgressBar } from 'cc';
 import { CAR_COLORS } from '../game/GameTypes';
+import { RoleView } from '../game/RoleView';
 import { GMLayer } from '../layers/GMLayer';
 import { LoadingLayer } from '../layers/LoadingLayer';
 import { PlatformManager } from '../platform/PlatformManager';
@@ -141,6 +142,8 @@ export class Root extends Component {
         AssetsManager.loadMaterial('CarColorsCharacter', `materials/${CAR_COLORS[i].toLowerCase()}`)
       );
     }
+    // 同时把材质填入 RoleView 缓存，首个关卡 buildLevel 不再重复等待材质加载
+    characterTasks.push(RoleView.preloadMaterials());
     await Promise.all(characterTasks);
     report(0.86, '加载角色');
 

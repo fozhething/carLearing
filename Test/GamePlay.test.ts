@@ -138,8 +138,8 @@ test('单蓝车完整通关：真实点击 → 挪车到车位 → 乘客逐一�
 test('失败流程：4 蓝车占满 4 个免费车位后，红乘客到达无同色车且无空位 → LEVEL_FAIL → RevivePage；广告复活后继续游戏', async () => {
   const { src, gp, board, model } = await setup([FAIL_LEVEL, makeSmallLevel(2)]);
   void src;
-  // 队首为 Red，先驱动队首走到上车点（此时有空位 → wait，保持就绪）
-  gp.update(2);
+  // 队首为 Red，先驱动队首从第一个门走到上车点（此时有空位 → wait，保持就绪）
+  gp.update(5);
   assert.equal(board.isRoleFrontReady(), true);
   assert.equal(model.status, 'playing');
 

@@ -1005,6 +1005,12 @@ export class Tween {
   }
   stop() { this._stopped = true; return this; }
   union() { return this; }
+  /** 停止目标上的所有 tween（对象池复用节点时取消过期动画） */
+  static stopAllByTarget(target) {
+    for (const tw of __mock.tweenQueue) {
+      if (tw && tw.target === target) tw._stopped = true;
+    }
+  }
 }
 
 export function tween(target) { return new Tween(target); }

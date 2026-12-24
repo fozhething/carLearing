@@ -110,8 +110,8 @@ test('全链路：首页 → 第 1 关 → 占满车位失败 → 广告复活 �
   assert.equal(model.status, 'playing');
   assert.ok(logCap.lines.some((l) => l === '[Analytics:Mock] level_start {"level":1}'));
 
-  // 队首 Red 到达上车点并保持等待
-  gp.update(2);
+  // 队首 Red 从第一个门走到上车点并保持等待
+  gp.update(5);
   assert.equal(board.isRoleFrontReady(), true);
   assert.equal(model.status, 'playing');
 
