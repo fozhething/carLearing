@@ -1,7 +1,9 @@
 // 场景唯一入口（挂在场景 Scene 节点）：初始化基础设施并驱动加载进度 → 打开首页
 import { _decorator, AudioSource, Component, find, Label, Node, ProgressBar } from 'cc';
 import { CAR_COLORS } from '../game/GameTypes';
+import { GMLayer } from '../layers/GMLayer';
 import { LoadingLayer } from '../layers/LoadingLayer';
+import { PlatformManager } from '../platform/PlatformManager';
 import { ALL_UI_IDS, UI_CONFIG } from '../ui/GameUIConfig';
 import { LayerManager } from '../ui/LayerManager';
 import { AssetsManager } from './AssetsManager';
@@ -21,6 +23,7 @@ export class Root extends Component {
   private _loadingText: Label | null = null;
   private _started = false;
   private _bootstrapped = false;
+  private _gmScheduled = false;
 
   onLoad(): void {
     this._collectRefs();
@@ -48,6 +51,7 @@ export class Root extends Component {
     this._started = true;
     this._collectRefs();
     UserData.load();
+    PlatformManager.instance.init();
     AudioManager.init(this.node.addComponent(AudioSource) as AudioSource);
     LayerManager.init(find('UI'));
     if (this._loadingLayer) this._loadingLayer.show();
@@ -62,12 +66,29 @@ export class Root extends Component {
       if (this._loadingLayer) this._loadingLayer.hide();
       else if (this._loadingNode) this._loadingNode.active = false;
       await LayerManager.open(ALL_UI_IDS[0]);
+      this._tryScheduleGm();
     } catch (e) {
       console.error('[Root] 资源加载失败:', e);
       this._applyProgress(0, '资源加载失败');
       if (this._loadingText) this._loadingText.string = '资源加载失败';
       LayerManager.toast('资源加载失败，请重启');
     }
+  }
+
+  /** 启动后检测 ?gm=1，延时 0.05s 打开 GM 调试层（只调度一次） */
+  private _tryScheduleGm(): void {
+    if (this._gmScheduled) return;
+    const g: any = globalThis as any;
+    const loc = g ? g.location : null;
+    if (!loc) return;
+    const search = typeof loc.search === 'string' ? loc.search : '';
+    const href = typeof loc.href === 'string' ? loc.href : '';
+    if (search.indexOf('gm=1') < 0 && href.indexOf('gm=1') < 0) return;
+    this._gmScheduled = true;
+    this.scheduleOnce(() => {
+      if (!this.node || !this.node.isValid) return;
+      GMLayer.open();
+    }, 0.05);
   }
 
   private _applyProgress(progress: number, text?: string): void {

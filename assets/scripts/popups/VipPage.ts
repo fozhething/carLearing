@@ -18,13 +18,16 @@ export class VipPage extends BaseComp {
   private useClick(): void {
     AudioManager.playOneShot('button_ok');
     AnalyticsMock.trackAdClick('vip');
+    const gp = GamePage.current;
     PlatformManager.instance.showVideoAd(
       () => {
+        if (!this.node || !this.node.isValid) return;
+        if (gp && (!gp.isValid || GamePage.current !== gp)) return;
         this.closeSelf();
-        const gp = GamePage.current;
         if (gp) gp.beginChooseVipTarget();
       },
       () => {
+        if (!this.node || !this.node.isValid) return;
         this.toast('视频播放未完成！');
       }
     );

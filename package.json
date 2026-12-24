@@ -8,7 +8,7 @@
   "_storeId": "5b28a628504165174b29d83d48e736df",
   "private": true,
   "scripts": {
-    "test": "node --import ./Test/register.mjs --test Test/LevelData.test.ts Test/ConfigLoader.test.ts Test/EventManager.test.ts Test/StorageManager.test.ts Test/UserData.test.ts Test/AssetsManager.test.ts Test/AudioManager.test.ts Test/PlatformManager.test.ts Test/AnalyticsMock.test.ts Test/GameRules.test.ts Test/GameModel.test.ts Test/LayerManager.test.ts Test/LoadingLayer.test.ts Test/Root.test.ts Test/HomePage.test.ts Test/GamePage.ui.test.ts Test/UIButtons.test.ts Test/Label3D.test.ts Test/CarView.test.ts Test/GarageView.test.ts Test/RoleView.test.ts Test/RoleLine.test.ts Test/ParkingsView.test.ts Test/BoardView.test.ts Test/GamePlay.test.ts Test/Popups.test.ts Test/ToolsFlow.test.ts Test/PlatformWechat.test.ts Test/Progress.test.ts Test/EndToEnd.test.ts",
+    "test": "node --import ./Test/register.mjs --test Test/LevelData.test.ts Test/ConfigLoader.test.ts Test/EventManager.test.ts Test/StorageManager.test.ts Test/UserData.test.ts Test/AssetsManager.test.ts Test/AudioManager.test.ts Test/PlatformManager.test.ts Test/AnalyticsMock.test.ts Test/GameRules.test.ts Test/GameModel.test.ts Test/LayerManager.test.ts Test/LoadingLayer.test.ts Test/Root.test.ts Test/HomePage.test.ts Test/GamePage.ui.test.ts Test/UIButtons.test.ts Test/Label3D.test.ts Test/CarView.test.ts Test/GarageView.test.ts Test/RoleView.test.ts Test/RoleLine.test.ts Test/ParkingsView.test.ts Test/BoardView.test.ts Test/GamePlay.test.ts Test/Popups.test.ts Test/ToolsFlow.test.ts Test/PlatformWechat.test.ts Test/Progress.test.ts Test/EndToEnd.test.ts Test/GMLayer.test.ts Test/Hardening.test.ts",
     "validate-levels": "node tools/validate-levels.mjs"
   },
   "devDependencies": {

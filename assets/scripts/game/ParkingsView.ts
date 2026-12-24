@@ -50,7 +50,7 @@ export class ParkingsView {
   /** 车位视觉锚点（slot.children[0] 的世界坐标） */
   getAnchorWorldPos(index: number): Vec3 {
     const slot = this._slots[index];
-    if (!slot) return new Vec3(0, 0, 0);
+    if (!slot || !slot.isValid) return new Vec3(0, 0, 0);
     const sprite = slot.children.length > 0 ? slot.children[0] : null;
     if (!sprite) return slot.getWorldPosition();
     return sprite.getWorldPosition();
@@ -58,7 +58,7 @@ export class ParkingsView {
 
   addCarNode(index: number, carNode: Node | null): void {
     const slot = this._slots[index];
-    if (!slot || !carNode || !carNode.isValid) return;
+    if (!slot || !slot.isValid || !carNode || !carNode.isValid) return;
     carNode.setParent(slot, true);
     const anchor = this.getAnchorWorldPos(index);
     carNode.setWorldPosition(anchor.x, anchor.y, anchor.z);
@@ -66,7 +66,7 @@ export class ParkingsView {
 
   removeCarNode(index: number, carNode: Node | null): void {
     const slot = this._slots[index];
-    if (!slot || !carNode || !carNode.isValid) return;
+    if (!slot || !slot.isValid || !carNode || !carNode.isValid) return;
     if (carNode.parent === slot && carNode.isValid) carNode.destroy();
   }
 }

@@ -18,13 +18,16 @@ export class SortPage extends BaseComp {
   private useClick(): void {
     AudioManager.playOneShot('button_ok');
     AnalyticsMock.trackAdClick('sort');
+    const gp = GamePage.current;
     PlatformManager.instance.showVideoAd(
       () => {
-        const gp = GamePage.current;
+        if (!this.node || !this.node.isValid) return;
+        if (gp && (!gp.isValid || GamePage.current !== gp)) return;
         if (gp) gp.applySortRoles();
         this.closeSelf();
       },
       () => {
+        if (!this.node || !this.node.isValid) return;
         this.toast('视频播放未完成！');
       }
     );

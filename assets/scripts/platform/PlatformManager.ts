@@ -115,8 +115,13 @@ export class PlatformManager {
       pending && pending.onFail && pending.onFail(err);
     };
 
+    if (typeof ad.show !== 'function') {
+      failOnce(new Error('ad.show unavailable'));
+      return;
+    }
+
     try {
-      const ret = typeof ad.show === 'function' ? ad.show() : null;
+      const ret = ad.show();
       if (ret && typeof ret.catch === 'function') {
         ret.catch((e: any) => {
           // 展示失败：回调失败并尝试重新 load，便于下次播放

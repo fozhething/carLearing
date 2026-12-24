@@ -22,14 +22,17 @@ export class RevivePage extends BaseComp {
 
   private reviveClick(): void {
     AnalyticsMock.trackAdClick('revive');
+    const gp = GamePage.current;
     PlatformManager.instance.showVideoAd(
       () => {
-        const gp = GamePage.current;
-        if (gp && gp.reviveFromFail()) {
+        if (!this.node || !this.node.isValid) return;
+        if (!gp || !gp.isValid || GamePage.current !== gp) return;
+        if (gp.reviveFromFail()) {
           this.closeSelf();
         }
       },
       () => {
+        if (!this.node || !this.node.isValid) return;
         this.toast('视频播放未完成！');
       }
     );

@@ -28,6 +28,8 @@ export class GamePage extends BaseComp {
   private _board: BoardView | null = null;
   private _processingBoarding = false;
   private _paused = false;
+  private _winHandled = false;
+  private _failHandled = false;
 
   // -------------------------------------------------------------------------
   // 生命周期
@@ -64,6 +66,8 @@ export class GamePage extends BaseComp {
     this._choosingVip = false;
     this._processingBoarding = false;
     this._paused = false;
+    this._winHandled = false;
+    this._failHandled = false;
     const board = this._board;
     if (board && board.isValid) board.clearLevel();
   }
@@ -165,6 +169,8 @@ export class GamePage extends BaseComp {
     this._levelId = levelId;
     this._choosingVip = false;
     this._processingBoarding = false;
+    this._winHandled = false;
+    this._failHandled = false;
     this._setChooseTip(false);
     if (board) board.setChoosingVip(false);
 
@@ -261,6 +267,8 @@ export class GamePage extends BaseComp {
   // 模型事件（只改 UI / 槽位视觉，表演由点击/onRoleReady 返回值驱动）
   // -------------------------------------------------------------------------
   private onLevelWin(payload?: { levelId?: number }): void {
+    if (this._winHandled) return;
+    this._winHandled = true;
     const levelId = payload && typeof payload.levelId === 'number' ? payload.levelId : this._levelId;
     LayerManager.close(UIID.RevivePage);
     LayerManager.close(UIID.FailPage);
@@ -274,6 +282,8 @@ export class GamePage extends BaseComp {
   }
 
   private onLevelFail(): void {
+    if (this._failHandled) return;
+    this._failHandled = true;
     LayerManager.close(UIID.RefreshPage);
     LayerManager.close(UIID.SortPage);
     LayerManager.close(UIID.VipPage);
@@ -378,9 +388,11 @@ export class GamePage extends BaseComp {
     if (index === 4) {
       PlatformManager.instance.shareGame(
         () => {
+          if (!this.isValid || this._model !== model) return;
           if (model.unlockParking(4, 'share')) this.setPaused(false);
         },
         () => {
+          if (!this.isValid || this._model !== model) return;
           this.toast('分享未完成');
         }
       );
@@ -388,9 +400,11 @@ export class GamePage extends BaseComp {
       AnalyticsMock.trackAdClick(index === 5 ? 'unlock5' : 'unlock6');
       PlatformManager.instance.showVideoAd(
         () => {
+          if (!this.isValid || this._model !== model) return;
           model.unlockParking(index, 'ad');
         },
         () => {
+          if (!this.isValid || this._model !== model) return;
           this.toast('视频播放未完成！');
         }
       );
@@ -448,6 +462,8 @@ export class GamePage extends BaseComp {
     if (this._model.status !== 'fail') return false;
     const ok = this._model.revive();
     if (!ok) return false;
+    this._failHandled = false;
+    this._winHandled = false;
     this._choosingVip = false;
     this._setChooseTip(false);
     const board = this._board;
