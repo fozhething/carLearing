@@ -65,6 +65,9 @@ export type BoardingResult =
 
 const OBSTACLE_STATES: CarStateName[] = ['board', 'garage', 'dispensing'];
 const GARAGE_RAY_MAX_DISTANCE = 100;
+// 队首保护：同色 board 车最多只需先点走 1 辆挡车（tapDepth<=1）即视为“好点”，不重排队列；
+// 需要先挪 >=2 辆挡车、被车库/互锁挡死或同色车尚未出库时才把后面的好点色块提到队首。
+const FRONT_PROTECT_EASY_TAP_DEPTH = 1;
 
 export class GameModel {
   private _rng: () => number;
@@ -478,9 +481,150 @@ export class GameModel {
   // -------------------------------------------------------------------------
   // 乘客上车 / 满车离场
   // -------------------------------------------------------------------------
+  private _countEmptyParkings(): number {
+    let n = 0;
+    for (let i = 0; i < this._parkings.length; i++) {
+      if (this._parkings[i].state === 'empty') n++;
+    }
+    return n;
+  }
+
+  /** 车正前方最近的一辆障碍车 id（与 handleCarTap 同源判定）；无阻挡返回 null */
+  private _firstBlockerId(car: CarState): string | null {
+    const fwd = carForward(car.rotY);
+    const tRoad = rayToBounds(car.x, car.z, fwd.x, fwd.z, ROAD_BOUNDS);
+    let hitId: string | null = null;
+    let tCar: number | null = null;
+    for (let i = 0; i < this._cars.length; i++) {
+      const o = this._cars[i];
+      if (o.id === car.id) continue;
+      if (OBSTACLE_STATES.indexOf(o.state) < 0) continue;
+      const os = CAR_SPECS[o.type];
+      const t = rayVsObb(car.x, car.z, fwd.x, fwd.z, {
+        x: o.x,
+        z: o.z,
+        halfWidth: os.halfWidth,
+        halfLen: os.halfLen,
+        rotY: o.rotY,
+        colliderCenterZ: os.colliderCenterZ,
+      });
+      if (t !== null && t >= 0 && (tCar === null || t < tCar)) {
+        tCar = t;
+        hitId = o.id;
+      }
+    }
+    if (tCar !== null && tCar < tRoad) return hitId;
+    return null;
+  }
+
+  /** board 车沿阻挡链到“可直接点走”的层数：0=直接可点，1=只需先点走 1 辆挡车，Infinity=无法通过挪车解开 */
+  private _tapDepthOfCar(car: CarState, memo: Map<string, number>, visiting: Set<string>): number {
+    const cached = memo.get(car.id);
+    if (cached !== undefined) return cached;
+    if (visiting.has(car.id)) return Infinity;
+    visiting.add(car.id);
+    const hitId = this._firstBlockerId(car);
+    let depth = 0;
+    if (hitId) {
+      const hit = this._carMap.get(hitId);
+      if (!hit || hit.state !== 'board') {
+        depth = Infinity;
+      } else {
+        const sub = this._tapDepthOfCar(hit, memo, visiting);
+        depth = sub === Infinity ? Infinity : 1 + sub;
+      }
+    }
+    visiting.delete(car.id);
+    memo.set(car.id, depth);
+    return depth;
+  }
+
+  /**
+   * 某颜色当前是否“可直接上车/可点到”：
+   * - 有已停车（或正在入位）的同色未满车：无需操作即可继续上客；
+   * - 有空车位且场上存在未被挡住的同色 board 车：玩家点一下就能停进来。
+   * onlyParked=true 时只看已停车/入位中的车（用于优先消化已占车位的车）。
+   */
+  private _isColorDirectlyServable(color: CarColor, emptySlots: number, onlyParked: boolean): boolean {
+    for (let i = 0; i < this._cars.length; i++) {
+      const c = this._cars[i];
+      if (c.color !== color) continue;
+      if (c.state === 'parked' && c.roleNum < c.capacity) return true;
+      if (c.state === 'moving') return true;
+    }
+    if (onlyParked || emptySlots <= 0) return false;
+    for (let i = 0; i < this._cars.length; i++) {
+      const c = this._cars[i];
+      if (c.state !== 'board' || c.color !== color) continue;
+      if (!this._isBlockedAtInit(c, this._cars)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * 队首颜色是否“好点”：
+   * - 有已停车/正在入位同色车：直接可继续上客；
+   * - 有空车位且有同色 board 车：直接可点（0 层）或只需先点走 1 辆挡车（1 层），都算好点；
+   * - 需要先挪 2 辆以上挡车、被车库/循环挡死、或只在车库里未出车：算难点。
+   */
+  private _isFrontEasilyActionable(front: CarColor, emptySlots: number): boolean {
+    for (let i = 0; i < this._cars.length; i++) {
+      const c = this._cars[i];
+      if (c.color !== front) continue;
+      if (c.state === 'parked' && c.roleNum < c.capacity) return true;
+      if (c.state === 'moving') return true;
+    }
+    if (emptySlots <= 0) return false;
+    const memo = new Map<string, number>();
+    const visiting = new Set<string>();
+    for (let i = 0; i < this._cars.length; i++) {
+      const c = this._cars[i];
+      if (c.state !== 'board' || c.color !== front) continue;
+      if (this._tapDepthOfCar(c, memo, visiting) <= FRONT_PROTECT_EASY_TAP_DEPTH) return true;
+    }
+    return false;
+  }
+
+  /**
+   * 队首保护：若队首颜色的车当前很难点到（没有已停好的同色车，且场上同色车都被挡在 2 层以上/
+   * 被车库挡死/还没出车库），则把后面最近的好点色块整体提到队首：
+   * 1. 先找已有已停车/入位同色车的色块（乘客可直接上车并尽快释放车位）；
+   * 2. 再找有空车位且存在未被挡同色 board 车的色块（玩家点一下即可）。
+   * 颜色计数守恒、其余色块相对顺序不变；无可用色块时不改动队列（保留队列原语义）。
+   * 无空车位时不调整：保留“车位占满且队首无已停车同色车 → no-car-no-slot 失败”的原判定。
+   */
+  private _promoteServableBlockIfStalled(): boolean {
+    const q = this._roleQueue;
+    if (q.length === 0) return false;
+    const emptySlots = this._countEmptyParkings();
+    if (emptySlots <= 0) return false;
+    const front = q[0];
+    if (this._isFrontEasilyActionable(front, emptySlots)) return false;
+
+    let target = -1;
+    for (let pass = 0; pass < 2 && target < 0; pass++) {
+      for (let i = 1; i < q.length; i++) {
+        if (q[i] === q[i - 1]) continue; // 只看色块起点
+        if (q[i] === front) continue;
+        if (this._isColorDirectlyServable(q[i], emptySlots, pass === 0)) {
+          target = i;
+          break;
+        }
+      }
+    }
+    if (target < 0) return false;
+    const color = q[target];
+    let end = target + 1;
+    while (end < q.length && q[end] === color) end++;
+    this._roleQueue = q.slice(target, end).concat(q.slice(0, target), q.slice(end));
+    EventManager.emit(GameEvent.ROLE_QUEUE_CHANGED, { queue: this._roleQueue.slice() });
+    return true;
+  }
+
   processBoarding(): BoardingResult {
     if (!this._canOperate()) return { kind: 'none' };
     if (this._roleQueue.length === 0) return { kind: 'none' };
+    this._promoteServableBlockIfStalled();
     const frontColor = this._roleQueue[0];
 
     // 候选：已停车（parked）、同色、未坐满

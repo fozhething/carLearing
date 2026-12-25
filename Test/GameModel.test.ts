@@ -252,6 +252,132 @@ test('初始队列剥离顺序（B1）：互相阻挡环兜底不丢座位，车
   assert.equal(garageOnly.roleQueue.length, 14);
 });
 
+// ===========================================================================
+// 队首保护（动态队列可点性）
+// ===========================================================================
+// 三辆同型 Sedan 共线朝 +z：c0(z=-5) 被 c1(z=-1) 挡，c1 被 c2(z=3) 挡，c2 可动。
+// 初始颜色 c0=Blue / c1=Green / c2=Red → B1 初始队列 Red(c2) → Green(c1) → Blue(c0)。
+function chainModel(rngValues: number[] = []): GameModel {
+  let idx = 0;
+  const rng = () => (idx < rngValues.length ? rngValues[idx++] : 0);
+  const m = new GameModel({ rng });
+  m.initLevel(
+    level(90, [
+      car('Sedan', 'Blue', 0, -5, 0),
+      car('Sedan', 'Green', 0, -1, 0),
+      car('Sedan', 'Red', 0, 3, 0),
+    ])
+  );
+  return m;
+}
+
+test('队首保护：队首颜色被挡 2 层以上时，把后面可直接点到的色块提到队首（颜色守恒、事件同步）', () => {
+  const events = collectEvents();
+  // 刷新洗牌（rng 序列 0, 0.75）→ [Blue,Green,Red] 变为 [Red,Green,Blue]：
+  // 队首 Red 落在 c0（被挡 2 层）；Green 落在 c1（1 层）；Blue 落在 c2（可直接点）
+  const m = chainModel([0, 0.75]);
+  assert.deepEqual(m.roleQueue.slice(0, 4), new Array(4).fill('Red'));
+  const changes = m.refreshCarColors();
+  assert.equal(changes.length, 2);
+  assert.equal(m.getCar('c0')!.color, 'Red');
+  assert.equal(m.getCar('c1')!.color, 'Green');
+  assert.equal(m.getCar('c2')!.color, 'Blue');
+  assert.deepEqual(m.roleQueue.slice(0, 4), new Array(4).fill('Red'), '刷新颜色不改变队列');
+  clear(events);
+
+  const r = m.processBoarding();
+  assert.deepEqual(r, { kind: 'wait' });
+  assert.deepEqual(m.roleQueue.slice(0, 4), new Array(4).fill('Blue'), 'Blue 可直接点，应提到队首');
+  assert.deepEqual(m.roleQueue.slice(4, 8), new Array(4).fill('Red'));
+  assert.deepEqual(m.roleQueue.slice(8, 12), new Array(4).fill('Green'));
+  assert.deepEqual(names(events), [GameEvent.ROLE_QUEUE_CHANGED]);
+  assert.deepEqual(events[0].payload.queue, m.roleQueue.slice());
+  const counts: Record<string, number> = {};
+  for (const c of m.roleQueue) counts[c] = (counts[c] || 0) + 1;
+  assert.deepEqual(counts, { Red: 4, Green: 4, Blue: 4 });
+});
+
+test('队首保护：队首颜色只需先点走 1 辆挡车（1 层）时不重排，保留原队列', () => {
+  const events = collectEvents();
+  // 刷新洗牌（rng 序列 0, 0）→ [Blue,Green,Red] 变为 [Green,Red,Blue]：
+  // 队首 Red 落在 c1（被 c2 挡 1 层，c2 可直接点）→ 属于好点，不重排
+  const m = chainModel([0, 0]);
+  m.refreshCarColors();
+  assert.equal(m.getCar('c1')!.color, 'Red');
+  assert.equal(m.getCar('c2')!.color, 'Blue');
+  assert.equal(m.handleCarTap('c1').kind, 'blocked');
+  // 用独立模型确认挡车 c2 本身可直接点走
+  const m2 = chainModel([0, 0]);
+  m2.refreshCarColors();
+  assert.equal(m2.handleCarTap('c2').kind, 'move');
+  clear(events);
+  const r = m.processBoarding();
+  assert.deepEqual(r, { kind: 'wait' });
+  assert.deepEqual(m.roleQueue.slice(0, 4), new Array(4).fill('Red'));
+  assert.equal(events.length, 0, '不重排时不应发 ROLE_QUEUE_CHANGED');
+});
+
+test('队首保护：队首被挡深时优先把已有已停车同色车的色块提到队首并直接上客', () => {
+  const events = collectEvents();
+  let idx = 0;
+  const vals = [0, 0.75];
+  const rng = () => (idx < vals.length ? vals[idx++] : 0);
+  const m = new GameModel({ rng });
+  m.initLevel(
+    level(91, [
+      car('Sedan', 'Blue', 0, -5, 0),
+      car('Sedan', 'Green', 0, -1, 0),
+      car('Sedan', 'Red', 0, 3, 0),
+      car('Sedan', 'Yellow', 8, 0, 0), // 远处可动，不参与链条
+    ])
+  );
+  // B1 剥离：Red(c2) → Green(c1) → Blue(c0) → Yellow(c3)
+  assert.deepEqual(m.roleQueue.slice(0, 4), new Array(4).fill('Red'));
+  assert.deepEqual(m.roleQueue.slice(12, 16), new Array(4).fill('Yellow'));
+
+  // 先让 Yellow 车（c3）停入车位 0；刷新只打乱场上 board 车，不影响已停车车
+  assert.deepEqual(m.handleCarTap('c3'), { kind: 'move', carId: 'c3', slotIndex: 0 });
+  assert.equal(m.finishCarMove('c3'), true);
+  m.refreshCarColors(); // c0=Red(2 层被挡) / c1=Green(1 层) / c2=Blue(可直接点)
+  assert.equal(m.getCar('c0')!.color, 'Red');
+  clear(events);
+
+  const r = m.processBoarding();
+  assert.deepEqual(r, { kind: 'boarded', carId: 'c3', roleNum: 1, capacity: 4, full: false });
+  assert.deepEqual(names(events), [GameEvent.ROLE_QUEUE_CHANGED, GameEvent.ROLE_BOARDED]);
+  assert.deepEqual(events[1].payload, {
+    carId: 'c3',
+    parkingIndex: 0,
+    color: 'Yellow',
+    roleNum: 1,
+    capacity: 4,
+    full: false,
+  });
+  assert.equal(m.roleQueue.length, 15);
+  assert.deepEqual(m.roleQueue.slice(0, 3), new Array(3).fill('Yellow'));
+  assert.deepEqual(m.roleQueue.slice(3, 7), new Array(4).fill('Red'));
+  assert.deepEqual(m.roleQueue.slice(7, 11), new Array(4).fill('Green'));
+  assert.deepEqual(m.roleQueue.slice(11, 15), new Array(4).fill('Blue'));
+});
+
+test('队首保护：所有颜色都没有可直接推进的车（互锁环）时保持队列不变并等待', () => {
+  const events = collectEvents();
+  const m = makeModel(
+    level(92, [
+      car('Sedan', 'Blue', 0, -5, 0), // c0 朝 +z 被 c1 挡
+      car('Sedan', 'Red', 0, 0, 180), // c1 朝 -z 被 c0 挡
+    ])
+  );
+  // B1 互锁兜底倒序：Red(c1) → Blue(c0)
+  assert.deepEqual(m.roleQueue.slice(0, 4), new Array(4).fill('Red'));
+  clear(events);
+  const r = m.processBoarding();
+  assert.deepEqual(r, { kind: 'wait' });
+  assert.deepEqual(m.roleQueue.slice(0, 4), new Array(4).fill('Red'));
+  assert.deepEqual(m.roleQueue.slice(4, 8), new Array(4).fill('Blue'));
+  assert.equal(events.length, 0);
+});
+
 test('重复 initLevel 完全重置状态（车辆/车位/队列/暂停/结算标记）', () => {
   const cfg = level(1, [car('Sedan', 'Green', 5, 0, 0), car('Sedan', 'Blue', -5, 0, 0)]);
   const events = collectEvents();
