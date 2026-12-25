@@ -15,6 +15,8 @@ export const EXIT_SPEED = 18;
 export const EXIT_MIN_DURATION = 0.35;
 export const EXIT_MAX_DURATION = 0.8;
 const SIT_DURATION = 0.2;
+/** 到达终点后原地回正到落位朝向的时长（不参与位移，避免行进中车头与运动方向不一致） */
+export const ALIGN_DURATION = 0.12;
 
 export type CarMovePoint = Vec3 & { rotY?: number };
 export interface CarMoveOptions {
@@ -144,7 +146,8 @@ export class CarView extends Component {
 
   /**
    * 按路点依次移动到目标（世界坐标，路点可带 rotY 指定该段目标朝向），每段按距离计算时长；
-   * 不传路点 rotY 时按行进方向自动转向；options.finalRotY（或直接传 number）让最后一段提前转向落位朝向。
+   * 所有位移段的朝向都严格跟随位移方向/路点 rotY，保证车头与运动方向一致；
+   * options.finalRotY（或直接传 number）只在到达终点后追加一段原地回正（不产生位移），用于落位姿态。
    */
   playMove(
     points: CarMovePoint[],
@@ -185,10 +188,6 @@ export class CarView extends Component {
         const heading = (Math.atan2(dx, dz) * 180) / Math.PI;
         rotY = nearestAngle(baseRot, heading);
       }
-      const isLast = i === pts.length - 1;
-      if (isLast && typeof finalRotY === 'number' && isFinite(finalRotY)) {
-        rotY = nearestAngle(baseRot, finalRotY);
-      }
       curRot = rotY;
       const dur = durationFor(dist, MOVE_SPEED, MOVE_MIN_DURATION, MOVE_MAX_DURATION);
       tw = tw.to(
@@ -197,6 +196,19 @@ export class CarView extends Component {
         { easing: 'sineInOut' }
       );
       prev = new Vec3(p.x, p.y, p.z);
+    }
+    // 到达终点后原地回正到落位朝向（无位移，避免行进中车头与运动方向不一致/横着滑进车位）
+    if (typeof finalRotY === 'number' && isFinite(finalRotY)) {
+      const aligned = nearestAngle(curRot, finalRotY);
+      let diff = Math.abs(aligned - curRot) % 360;
+      if (diff > 180) diff = 360 - diff;
+      if (diff > 0.5) {
+        tw = tw.to(
+          ALIGN_DURATION,
+          { eulerAngles: new Vec3(0, aligned, 0) },
+          { easing: 'sineOut' }
+        );
+      }
     }
     tw.call(() => {
       if (onDone) onDone();

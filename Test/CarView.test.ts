@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { find, instantiate, MeshRenderer, Node, SkeletalAnimation, Vec3 } from 'cc';
 import { AssetsManager } from '../assets/scripts/core/AssetsManager';
 import {
+  ALIGN_DURATION,
   CarView,
   EXIT_MAX_DURATION,
   EXIT_MIN_DURATION,
@@ -211,18 +212,83 @@ test('playMove / playExit：长距离段不再是固定 0.2/0.4，按时长 clam
   view.playMove([p1, new Vec3(wp.x + 20, wp.y, wp.z + 5)], () => done++, { finalRotY: -30 });
   const tw = mock.tweenQueue[0];
   const tos = tw._actions.filter((a: any) => a.type === 'to');
-  assert.equal(tos.length, 2);
+  const moves = tos.filter((a: any) => a.props && a.props.worldPosition);
+  const aligns = tos.filter((a: any) => a.props && !a.props.worldPosition && a.props.eulerAngles);
+  assert.equal(moves.length, 2, '两段位移');
+  assert.equal(aligns.length, 1, '到达终点后原地回正一段');
   const d1 = durationFor(Math.hypot(3, 0, 0), MOVE_SPEED, MOVE_MIN_DURATION, MOVE_MAX_DURATION);
   const d2 = durationFor(Math.hypot(17, 0, 5), MOVE_SPEED, MOVE_MIN_DURATION, MOVE_MAX_DURATION);
-  approx(tos[0].duration, d1);
-  approx(tos[1].duration, d2);
-  approx(tos[0].props.eulerAngles.y, 90, 0.001, '路点 rotY=90 应生效');
-  assert.ok(tos[1].duration > tos[0].duration, '距离更长的段时长应更长');
-  approx(tos[1].props.eulerAngles.y, -30, 0.001, 'finalRotY 覆盖最后一段朝向');
+  approx(moves[0].duration, d1);
+  approx(moves[1].duration, d2);
+  approx(moves[0].props.eulerAngles.y, 90, 0.001, '路点 rotY=90 应生效');
+  assert.ok(moves[1].duration > moves[0].duration, '距离更长的段时长应更长');
+  // 位移段朝向严格跟随运动方向（第二段 dx=17,dz=5），不再提前扭成 -30
+  const heading2 = (Math.atan2(17, 5) * 180) / Math.PI;
+  approx(moves[1].props.eulerAngles.y, heading2, 0.001, '行进中车头朝向应等于运动方向');
+  // 原地回正段无位移、时长为 ALIGN_DURATION，终值与原朝向 -30 等价（可能表示为 330，走最短旋转方向）
+  approx(aligns[0].duration, ALIGN_DURATION);
+  const alignDiff = Math.abs((((aligns[0].props.eulerAngles.y - -30) % 360) + 540) % 360 - 180);
+  assert.ok(alignDiff < 0.001, `回正目标应与 -30 等价，实际 ${aligns[0].props.eulerAngles.y}`);
   mock.flushTweens();
   assert.equal(done, 1);
   approx(node.getWorldPosition().x, wp.x + 20);
-  approx(node.eulerAngles.y, -30);
+  const endDiff = Math.abs((((node.eulerAngles.y - -30) % 360) + 540) % 360 - 180);
+  assert.ok(endDiff < 0.001, `最终朝向应与 -30 等价，实际 ${node.eulerAngles.y}`);
+});
+
+test('车头与运动方向一致：所有位移段 eulerAngles.y = 位移方向（或路点 rotY），回正段不位移', async () => {
+  const { node, view } = await makeCar('Sedan', 'Blue');
+  node.setPosition(0, 0, 0);
+  const mock = getMock();
+  mock.tweenManual = true;
+  const start = node.getWorldPosition();
+  const pts = [
+    new Vec3(start.x + 4, start.y, start.z - 8),
+    new Vec3(start.x + 4, start.y, start.z - 14),
+    new Vec3(start.x - 4, start.y, start.z - 16),
+  ];
+  view.playMove(pts, () => {}, { finalRotY: -30 });
+  const tw = mock.tweenQueue[0];
+  const actions = tw._actions.filter((a: any) => a.type === 'to');
+  let px = start.x;
+  let pz = start.z;
+  for (const act of actions) {
+    if (act.props && act.props.worldPosition) {
+      const wp = act.props.worldPosition;
+      const dx = wp.x - px;
+      const dz = wp.z - pz;
+      const heading = (Math.atan2(dx, dz) * 180) / Math.PI;
+      let diff = Math.abs(((act.props.eulerAngles.y - heading) % 360 + 540) % 360 - 180);
+      assert.ok(diff < 0.01, `位移段朝向 ${act.props.eulerAngles.y} 应与运动方向 ${heading} 一致`);
+      px = wp.x;
+      pz = wp.z;
+    } else if (act.props && act.props.eulerAngles) {
+      // 回正段不包含位移属性
+      assert.equal(act.props.worldPosition, undefined);
+    }
+  }
+  mock.flushTweens();
+  const diffEnd = Math.abs((((node.eulerAngles.y - -30) % 360) + 540) % 360 - 180);
+  assert.ok(diffEnd < 0.001, `最终朝向应与 -30 等价，实际 ${node.eulerAngles.y}`);
+});
+
+test('playExit：位移段朝向与行驶方向一致（车位→马路行进方向 +z；沿马路 ±x）', async () => {
+  const { node, view } = await makeCar('Sedan', 'Blue');
+  node.setPosition(5, 0.1, -0.653);
+  const mock = getMock();
+  mock.tweenManual = true;
+  let done = 0;
+  view.playExit(() => done++);
+  const tw = mock.tweenQueue[0];
+  const moves = tw._actions.filter((a: any) => a.type === 'to' && a.props && a.props.worldPosition);
+  assert.equal(moves.length, 2, '离场两段位移：到马路 + 沿马路开出画面');
+  // 第一段从车位到马路：世界 dz>0，运动方向朝向 0°
+  approx(moves[0].props.eulerAngles.y, 0, 0.01);
+  // 第二段沿马路向右：朝向 90°
+  approx(moves[1].props.eulerAngles.y, 90, 0.01);
+  mock.flushTweens();
+  assert.equal(done, 1);
+  approx(node.getWorldPosition().x, 12.5, 1e-4);
 });
 
 test('playExit：按“车位→马路→就近侧开出画面”路线移动并回调（右/左终点）', async () => {
