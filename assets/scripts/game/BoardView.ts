@@ -20,11 +20,12 @@ import { AssetsManager } from '../core/AssetsManager';
 import { CAR_SPECS } from './CarSpecs';
 import { CarArrowOverlay } from './CarArrowOverlay';
 import { CarView } from './CarView';
+import { CarMovePoint } from './CarView';
 import { GarageView } from './GarageView';
-import { PARKING_GROUND_Y, PARKING_ROT_Y, ROAD_BOUNDS } from './GameConstants';
+import { LEVEL_ORIGIN, PARKING_GROUND_Y, PARKING_ROT_Y } from './GameConstants';
 import { getQuality } from './PerfConfig';
 import { GameModel, CarState } from './GameModel';
-import { carForward, pointInObb, rayToBounds } from './GameRules';
+import { CarRoutePoint, planExitRoute, planParkingRoute, pointInObb } from './GameRules';
 import { CarColor, LevelConfig, ParkingSlotState } from './GameTypes';
 import { ParkingsView } from './ParkingsView';
 import { RoleLine } from './RoleLine';
@@ -657,6 +658,26 @@ export class BoardView extends Component {
     entry.view.playBlocked(pushDistance);
   }
 
+  private _levelsWorldPosition(): Vec3 {
+    if (this._levelsRoot && this._levelsRoot.isValid) {
+      const p = this._levelsRoot.getWorldPosition();
+      return new Vec3(p.x, p.y, p.z);
+    }
+    return new Vec3(LEVEL_ORIGIN.x, PARKING_GROUND_Y, LEVEL_ORIGIN.z);
+  }
+
+  /** 把 Levels 局部路线点转为世界坐标（y 固定放在地面高度，带可选 rotY） */
+  private _routeToWorld(points: CarRoutePoint[], levelsWorld: Vec3): CarMovePoint[] {
+    const out: CarMovePoint[] = [];
+    for (let i = 0; i < points.length; i++) {
+      const p = points[i];
+      const v = new Vec3(levelsWorld.x + p.x, PARKING_GROUND_Y, levelsWorld.z + p.z) as CarMovePoint;
+      if (typeof p.rotY === 'number') v.rotY = p.rotY;
+      out.push(v);
+    }
+    return out;
+  }
+
   playMoveToParking(carId: string, slotIndex: number, onDone?: () => void): void {
     const entry = this._carViews.get(carId);
     if (!entry || !entry.node || !entry.node.isValid) {
@@ -666,22 +687,13 @@ export class BoardView extends Component {
     const token = this._buildToken;
     const node = entry.node;
     const anchor = this._parkingsView.getAnchorWorldPos(slotIndex);
-    const points: Vec3[] = [];
+    const levelsWorld = this._levelsWorldPosition();
+    const slotLocal = { x: anchor.x - levelsWorld.x, z: anchor.z - levelsWorld.z };
     const car = this._model ? this._model.getCar(carId) : undefined;
-    if (car && this._levelsRoot) {
-      const fwd = carForward(car.rotY);
-      const t = rayToBounds(car.x, car.z, fwd.x, fwd.z, ROAD_BOUNDS);
-      const lw = this._levelsRoot.getWorldPosition();
-      const exitWorld = new Vec3(lw.x + car.x + fwd.x * t, 0.1, lw.z + car.z + fwd.z * t);
-      points.push(exitWorld);
-      const cornerPath = exitWorld.z < 17 ? 'Scene/grounds/physicRoodTop/rightPoint' : 'Scene/grounds/physicRoodBottom/rightPoint';
-      const cornerNode = find(cornerPath);
-      if (cornerNode) {
-        const cp = cornerNode.getWorldPosition();
-        points.push(new Vec3(cp.x, 0.1, cp.z));
-      }
-    }
-    points.push(new Vec3(anchor.x, PARKING_GROUND_Y, anchor.z));
+    const localRoute = car
+      ? planParkingRoute({ x: car.x, z: car.z, rotY: car.rotY }, slotLocal)
+      : [{ x: slotLocal.x, z: slotLocal.z }];
+    const points = this._routeToWorld(localRoute, levelsWorld);
 
     this._animating = true;
     entry.view.playMove(
@@ -696,7 +708,7 @@ export class BoardView extends Component {
         if (entry.view && entry.view.node) entry.view.setParkedVisual();
         if (this.node && this.node.isValid && onDone) onDone();
       },
-      PARKING_ROT_Y
+      { finalRotY: PARKING_ROT_Y }
     );
   }
 
@@ -723,6 +735,10 @@ export class BoardView extends Component {
       if (onDone) onDone();
       return;
     }
+    const levelsWorld = this._levelsWorldPosition();
+    const wp = entry.node.getWorldPosition();
+    const localSlot = { x: wp.x - levelsWorld.x, z: wp.z - levelsWorld.z };
+    const exitRoute = this._routeToWorld(planExitRoute(localSlot), levelsWorld);
     entry.view.playExit(() => {
       if (token !== this._buildToken) return;
       const n = entry.node;
@@ -730,7 +746,7 @@ export class BoardView extends Component {
       this._nodeToCarId.delete(n);
       if (n && n.isValid) n.destroy();
       if (this.node && this.node.isValid && onDone) onDone();
-    });
+    }, exitRoute);
   }
 
   playGarageDispense(garageId: string, carId: string, remaining: number, onDone?: () => void): void {

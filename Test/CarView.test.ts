@@ -3,7 +3,16 @@ import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { find, instantiate, MeshRenderer, Node, SkeletalAnimation, Vec3 } from 'cc';
 import { AssetsManager } from '../assets/scripts/core/AssetsManager';
-import { CarView, durationFor } from '../assets/scripts/game/CarView';
+import {
+  CarView,
+  EXIT_MAX_DURATION,
+  EXIT_MIN_DURATION,
+  EXIT_SPEED,
+  MOVE_MAX_DURATION,
+  MOVE_MIN_DURATION,
+  MOVE_SPEED,
+  durationFor,
+} from '../assets/scripts/game/CarView';
 import { CAR_SPECS } from '../assets/scripts/game/CarSpecs';
 import { CarState } from '../assets/scripts/game/GameModel';
 import { CarColor, CarType } from '../assets/scripts/game/GameTypes';
@@ -179,64 +188,66 @@ test('playMove：按路点移动世界坐标，结束后回调', async () => {
 });
 
 test('durationFor：按距离计算时长并 clamp 到 [min,max]', () => {
-  assert.equal(durationFor(0, 18, 0.16, 0.5), 0.16);
-  assert.equal(durationFor(1, 18, 0.16, 0.5), 0.16, '极短距离取下限');
-  approx(durationFor(5, 18, 0.16, 0.5), 5 / 18);
-  assert.equal(durationFor(100, 18, 0.16, 0.5), 0.5, '长距离取上限');
-  assert.equal(durationFor(0, 18, 0.35, 0.8), 0.35);
-  assert.equal(durationFor(30, 18, 0.35, 0.8), 0.8);
+  assert.equal(MOVE_SPEED, 16);
+  assert.equal(MOVE_MIN_DURATION, 0.16);
+  assert.equal(MOVE_MAX_DURATION, 0.55);
+  assert.equal(durationFor(0, MOVE_SPEED, MOVE_MIN_DURATION, MOVE_MAX_DURATION), 0.16);
+  assert.equal(durationFor(1, MOVE_SPEED, MOVE_MIN_DURATION, MOVE_MAX_DURATION), 0.16, '极短距离取下限');
+  approx(durationFor(5, MOVE_SPEED, MOVE_MIN_DURATION, MOVE_MAX_DURATION), 5 / 16);
+  assert.equal(durationFor(100, MOVE_SPEED, MOVE_MIN_DURATION, MOVE_MAX_DURATION), 0.55, '长距离取上限');
+  assert.equal(durationFor(0, EXIT_SPEED, EXIT_MIN_DURATION, EXIT_MAX_DURATION), 0.35);
+  assert.equal(durationFor(30, EXIT_SPEED, EXIT_MIN_DURATION, EXIT_MAX_DURATION), 0.8);
 });
 
-test('playMove / playExit：长距离段不再是固定 0.2/0.4，按时长 clamp 生成；finalRotY 提前转向落位', async () => {
+test('playMove / playExit：长距离段不再是固定 0.2/0.4，按时长 clamp 生成；finalRotY 与路点 rotY 生效', async () => {
   const { node, view } = await makeCar('Sedan', 'Blue');
   node.setPosition(0, 0, 0);
   const mock = getMock();
   mock.tweenManual = true;
   const wp = node.getWorldPosition();
   let done = 0;
-  view.playMove(
-    [new Vec3(wp.x + 3, wp.y, wp.z), new Vec3(wp.x + 20, wp.y, wp.z + 5)],
-    () => done++,
-    -30
-  );
+  const p1 = new Vec3(wp.x + 3, wp.y, wp.z) as any;
+  p1.rotY = 90; // 路点显式朝向优先于行进方向
+  view.playMove([p1, new Vec3(wp.x + 20, wp.y, wp.z + 5)], () => done++, { finalRotY: -30 });
   const tw = mock.tweenQueue[0];
   const tos = tw._actions.filter((a: any) => a.type === 'to');
   assert.equal(tos.length, 2);
-  const d1 = durationFor(Math.hypot(3, 0, 0), 18, 0.16, 0.5);
-  const d2 = durationFor(Math.hypot(17, 0, 5), 18, 0.16, 0.5);
+  const d1 = durationFor(Math.hypot(3, 0, 0), MOVE_SPEED, MOVE_MIN_DURATION, MOVE_MAX_DURATION);
+  const d2 = durationFor(Math.hypot(17, 0, 5), MOVE_SPEED, MOVE_MIN_DURATION, MOVE_MAX_DURATION);
   approx(tos[0].duration, d1);
   approx(tos[1].duration, d2);
+  approx(tos[0].props.eulerAngles.y, 90, 0.001, '路点 rotY=90 应生效');
   assert.ok(tos[1].duration > tos[0].duration, '距离更长的段时长应更长');
-  approx(tos[1].props.eulerAngles.y, -30, 0.001);
+  approx(tos[1].props.eulerAngles.y, -30, 0.001, 'finalRotY 覆盖最后一段朝向');
   mock.flushTweens();
   assert.equal(done, 1);
   approx(node.getWorldPosition().x, wp.x + 20);
   approx(node.eulerAngles.y, -30);
-
-  // playExit 同样按距离计算（从当前位置到 rightPoint 约 31 距离 → clamp 到 0.8）
-  mock.tweenManual = true;
-  let exitDone = 0;
-  view.playExit(() => exitDone++);
-  const exitTw = mock.tweenQueue[0];
-  const exitTo = exitTw._actions.find((a: any) => a.type === 'to');
-  const target = find('Scene/grounds/physicRoodTop/rightPoint')!.getWorldPosition();
-  const cur = node.getWorldPosition();
-  const expected = durationFor(Math.hypot(target.x - cur.x, target.y - cur.y, target.z - cur.z), 18, 0.35, 0.8);
-  approx(exitTo.duration, expected);
-  assert.ok(exitTo.duration > 0.4, '远距离离场应长于旧的固定 0.4s');
-  mock.flushTweens();
-  assert.equal(exitDone, 1);
 });
 
-test('playExit：开往道路右侧终点并回调', async () => {
+test('playExit：按“车位→马路→就近侧开出画面”路线移动并回调（右/左终点）', async () => {
   const { node, view } = await makeCar('Sedan', 'Blue');
-  const target = find('Scene/grounds/physicRoodTop/rightPoint')!.getWorldPosition();
+  // 模拟停在 0 号车位（世界 x=5, z=-0.653）
+  node.setPosition(5, 0.1, -0.653);
   let done = 0;
   view.playExit(() => done++);
   assert.equal(done, 1);
   const wp = node.getWorldPosition();
-  approx(wp.x, target.x);
-  approx(wp.z, target.z);
+  approx(wp.x, 12.5, 1e-4, '右半区车位从右侧 +12.5 开出画面');
+  approx(wp.z, -11.4 + 15, 1e-4, '沿马路中心线世界 z=3.6');
+  approx(wp.y, 0.1, 1e-5);
+  approx(node.eulerAngles.y, 90, 1e-3, '沿马路向右行驶朝向 90');
+
+  // 负 x 车位 → 从左侧 -12.5 开出，朝 -90
+  const { node: leftNode, view: leftView } = await makeCar('Sedan', 'Red');
+  leftNode.setPosition(-5, 0.1, -0.653);
+  let doneL = 0;
+  leftView.playExit(() => doneL++);
+  assert.equal(doneL, 1);
+  const wl = leftNode.getWorldPosition();
+  approx(wl.x, -12.5, 1e-4);
+  approx(wl.z, -11.4 + 15, 1e-4);
+  approx(leftNode.eulerAngles.y, -90, 1e-3);
 });
 
 test('addPassenger：角色挂到正确座位、复位旋转、播放坐下动画、缩放 0.9 并回调', async () => {

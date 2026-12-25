@@ -1,19 +1,25 @@
 // 车辆表现组件：颜色网格切换、场上/停车视觉、抖动、按路点移动、离场、乘客入座
-import { _decorator, Component, find, MeshRenderer, Node, tween, Vec3 } from 'cc';
+import { _decorator, Component, MeshRenderer, Node, tween, Vec3 } from 'cc';
 import { CarColor } from './GameTypes';
-import { carForward } from './GameRules';
+import { carForward, planExitRoute } from './GameRules';
+import { LEVEL_ORIGIN } from './GameConstants';
 import { CarState } from './GameModel';
 import { RoleView } from './RoleView';
 
 const { ccclass } = _decorator;
 
-const MOVE_SPEED = 18; // 世界单位/秒
-const MOVE_MIN_DURATION = 0.16;
-const MOVE_MAX_DURATION = 0.5;
-const EXIT_SPEED = 18;
-const EXIT_MIN_DURATION = 0.35;
-const EXIT_MAX_DURATION = 0.8;
+export const MOVE_SPEED = 16; // 世界单位/秒（可调）
+export const MOVE_MIN_DURATION = 0.16;
+export const MOVE_MAX_DURATION = 0.55;
+export const EXIT_SPEED = 18;
+export const EXIT_MIN_DURATION = 0.35;
+export const EXIT_MAX_DURATION = 0.8;
 const SIT_DURATION = 0.2;
+
+export type CarMovePoint = Vec3 & { rotY?: number };
+export interface CarMoveOptions {
+  finalRotY?: number;
+}
 
 /** 按距离计算动画时长并 clamp 到 [min,max]（避免长距离段用固定短时长显得瞬移） */
 export function durationFor(distance: number, speed: number, min: number, max: number): number {
@@ -137,10 +143,14 @@ export class CarView extends Component {
   }
 
   /**
-   * 按路点依次移动到目标（世界坐标），每段按距离计算时长、平滑缓动并转向路点方向；
-   * finalRotY 可选（最后一站车位传 PARKING_ROT_Y），让最后一段提前转到落位朝向，避免入位瞬间急转。
+   * 按路点依次移动到目标（世界坐标，路点可带 rotY 指定该段目标朝向），每段按距离计算时长；
+   * 不传路点 rotY 时按行进方向自动转向；options.finalRotY（或直接传 number）让最后一段提前转向落位朝向。
    */
-  playMove(points: Vec3[], onDone?: () => void, finalRotY?: number): void {
+  playMove(
+    points: CarMovePoint[],
+    onDone?: () => void,
+    optionsOrFinalRotY?: number | CarMoveOptions
+  ): void {
     if (!this.node || !this.node.isValid) {
       if (onDone) onDone();
       return;
@@ -150,6 +160,12 @@ export class CarView extends Component {
       if (onDone) onDone();
       return;
     }
+    const finalRotY =
+      typeof optionsOrFinalRotY === 'number'
+        ? optionsOrFinalRotY
+        : optionsOrFinalRotY && typeof optionsOrFinalRotY.finalRotY === 'number'
+          ? optionsOrFinalRotY.finalRotY
+          : undefined;
     const node = this.node;
     let curRot = node.eulerAngles.y;
     const wp = node.getWorldPosition();
@@ -163,7 +179,9 @@ export class CarView extends Component {
       const dist = Math.hypot(dx, dy, dz);
       const baseRot = curRot;
       let rotY = curRot;
-      if (dx * dx + dz * dz > 1e-8) {
+      if (typeof p.rotY === 'number' && isFinite(p.rotY)) {
+        rotY = nearestAngle(baseRot, p.rotY);
+      } else if (dx * dx + dz * dz > 1e-8) {
         const heading = (Math.atan2(dx, dz) * 180) / Math.PI;
         rotY = nearestAngle(baseRot, heading);
       }
@@ -185,35 +203,27 @@ export class CarView extends Component {
     }).start();
   }
 
-  /** 离场：转向道路右侧终点并加速驶离（时长按距离计算），结束后回调 onDone */
-  playExit(onDone?: () => void): void {
+  /**
+   * 满车离场：车位 → 正前方马路 → 沿马路从较近一侧开出画面（±12.5）。
+   * exitPoints 可由 BoardView 用 planExitRoute 预先算好传世界坐标；不传时按当前节点位置自行计算。
+   */
+  playExit(onDone?: () => void, exitPoints?: CarMovePoint[]): void {
     if (!this.node || !this.node.isValid) {
       if (onDone) onDone();
       return;
     }
-    const pointNode = find('Scene/grounds/physicRoodTop/rightPoint') || find('Scene/grounds/physicRoodBottom/rightPoint');
-    const target = pointNode ? pointNode.getWorldPosition() : new Vec3(12, 0, 3.02);
-    const node = this.node;
-    const wp = node.getWorldPosition();
-    const dx = target.x - wp.x;
-    const dy = target.y - wp.y;
-    const dz = target.z - wp.z;
-    const dist = Math.hypot(dx, dy, dz);
-    const rotY =
-      dx * dx + dz * dz > 1e-8
-        ? nearestAngle(node.eulerAngles.y, (Math.atan2(dx, dz) * 180) / Math.PI)
-        : node.eulerAngles.y;
-    const dur = durationFor(dist, EXIT_SPEED, EXIT_MIN_DURATION, EXIT_MAX_DURATION);
-    tween(node)
-      .to(
-        dur,
-        { worldPosition: new Vec3(target.x, target.y, target.z), eulerAngles: new Vec3(0, rotY, 0) },
-        { easing: 'quadIn' }
-      )
-      .call(() => {
-        if (onDone) onDone();
-      })
-      .start();
+    let pts = exitPoints;
+    if (!pts || pts.length === 0) {
+      const wp = this.node.getWorldPosition();
+      const localSlot = { x: wp.x - LEVEL_ORIGIN.x, z: wp.z - LEVEL_ORIGIN.z };
+      const localRoute = planExitRoute(localSlot);
+      pts = localRoute.map((p) => {
+        const v = new Vec3(p.x + LEVEL_ORIGIN.x, wp.y, p.z + LEVEL_ORIGIN.z) as CarMovePoint;
+        if (typeof p.rotY === 'number') v.rotY = p.rotY;
+        return v;
+      });
+    }
+    this.playMove(pts, onDone);
   }
 
   /** 乘客入座：挂到 Seets 对应座位，播放坐下动画与归位缓动 */

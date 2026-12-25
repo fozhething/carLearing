@@ -296,6 +296,35 @@ test('playMoveToParking：车移动并挂载到车位锚点、切换停车视觉
   assert.equal(missing, 1);
 });
 
+test('playMoveToParking（新路线）：方向接近目标时近乎直线，先到车位正前方马路入口再驶入车位', async () => {
+  const cfg = {
+    levelId: 1,
+    cars: [{ type: 'Sedan', color: 'Blue', x: 0, z: 0, rotY: 180 }],
+    garages: [],
+  };
+  const { board, model, scene } = await setupBoard({ cfg });
+  assert.equal(model.handleCarTap('c0').kind, 'move');
+  const mock = getMock();
+  mock.tweenManual = true;
+  let done = 0;
+  board.playMoveToParking('c0', 0, () => done++);
+  const tw = mock.tweenQueue[0];
+  const tos = tw._actions.filter((a: any) => a.type === 'to');
+  // Levels 局部：车 (0,0) 朝 -z，0 号车位 local (5,-15.653)，入口 (5,-11.4) → 世界 z=15-11.4=3.6
+  assert.equal(tos.length, 2, '直接路线应只有两段：到马路入口 + 驶入车位');
+  approx(tos[0].props.worldPosition.x, 5);
+  approx(tos[0].props.worldPosition.z, -11.4 + 15);
+  approx(tos[1].props.worldPosition.x, 5);
+  approx(tos[1].props.worldPosition.z, -0.653, 1e-4);
+  mock.flushTweens();
+  assert.equal(done, 1);
+  const node = board.getCarNode('c0')!;
+  assert.equal(node.parent, scene.getChildByName('Parkings')!.children[0]);
+  approx(node.getWorldPosition().x, 5);
+  approx(node.getWorldPosition().z, -0.653, 1e-4);
+  approx(node.eulerAngles.y, -30, 1e-4);
+});
+
 test('playBlocked 安全执行；playGarageDispense 更新数量并把车放到出车终点；playHelicopter 落到 VIP 车位', async () => {
   const cfg = makeSmallLevel(1, { garages: true });
   const { board, model, scene } = await setupBoard({ cfg });
