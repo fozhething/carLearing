@@ -182,7 +182,11 @@ test('报告结构与文件输出：JSON/MD/CSV/traces 完整，严格模式退�
   assert.equal(report.ruleChecks.illegalOps.failures.length, 0);
   assert.ok(report.ruleChecks.probes.sortNoopWithoutParkedCar === true);
   assert.equal(report.ruleChecks.probes.refreshNoopWithNoSwapRng.changes, 0);
-  assert.equal(report.ruleChecks.probes.garageStacking.reproduced, true, '合成最小关卡应能复现同车库叠车');
+  assert.equal(
+    report.ruleChecks.probes.garageStacking.reproduced,
+    false,
+    '阶段 0 修复后，合成最小关卡连续 tick 不应再叠车'
+  );
   assert.ok(report.ruleChecks.probes.garageQueueMismatch.levels >= 0);
   assert.ok(report.ruleChecks.findings.length >= 3, '应生成至少 3 条可疑/体验结论');
 

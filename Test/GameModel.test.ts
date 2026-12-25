@@ -141,7 +141,7 @@ test('initLevel：真实第 1 关生成 4 车、0 车库、车位 0..3 空 / 4..
   assert.equal(m.getParkingSlotOfCar('c0'), -1);
 });
 
-test('initLevel：带车库关生成车库车（state=garage）与完整乘客队列（自由车在前、车库按序在后）', () => {
+test('initLevel：带车库关生成车库车（state=garage）与完整乘客队列（自由车块倒序在前、车库块按出车顺序正序在后）', () => {
   const events = collectEvents();
   const cfg = level(
     7,
@@ -181,13 +181,13 @@ test('initLevel：带车库关生成车库车（state=garage）与完整乘客�
   assert.equal(m.garages[1].id, 'g1');
   assert.equal(m.garages[1].total, 1);
 
-  // seatColors = Blue×4, Red×6, Pink×10, Brown×4, White×6 → 倒序：White×6, Brown×4, Pink×10, Red×6, Blue×4
+  // 新规则：自由车块倒序（Red×6, Blue×4）+ 车库块正序（g0_0 Pink×10, g0_1 Brown×4, g1_0 White×6）
   assert.equal(m.roleQueue.length, 30);
-  assert.deepEqual(m.roleQueue.slice(0, 6), new Array(6).fill('White'));
-  assert.deepEqual(m.roleQueue.slice(6, 10), new Array(4).fill('Brown'));
+  assert.deepEqual(m.roleQueue.slice(0, 6), new Array(6).fill('Red'));
+  assert.deepEqual(m.roleQueue.slice(6, 10), new Array(4).fill('Blue'));
   assert.deepEqual(m.roleQueue.slice(10, 20), new Array(10).fill('Pink'));
-  assert.deepEqual(m.roleQueue.slice(20, 26), new Array(6).fill('Red'));
-  assert.deepEqual(m.roleQueue.slice(26, 30), new Array(4).fill('Blue'));
+  assert.deepEqual(m.roleQueue.slice(20, 24), new Array(4).fill('Brown'));
+  assert.deepEqual(m.roleQueue.slice(24, 30), new Array(6).fill('White'));
 
   assert.deepEqual(events, [
     { name: GameEvent.LEVEL_INIT_DONE, payload: { levelId: 7, totalCars: 5, totalSeats: 30 } },
@@ -769,7 +769,7 @@ test('forceComplete：所有车 gone、队列清空、车位清空（VIP 回 loc
 // ===========================================================================
 // 车库
 // ===========================================================================
-test('车库：tick 无阻挡出第一辆（位置/朝向/remaining/busy），busy 期间不再出车，依次出完后 GARAGE_EMPTY', () => {
+test('车库：tick 无阻挡出第一辆（位置/朝向/remaining/busy），前车停在出车点会挡住下一辆，挪走后继续出车', () => {
   const events = collectEvents();
   const m = makeModel(
     level(8, [car('Sedan', 'Blue', 6, 0, 0)], [
@@ -815,7 +815,18 @@ test('车库：tick 无阻挡出第一辆（位置/朝向/remaining/busy），bu
   assert.deepEqual(events, []);
   assert.equal(m.finishDispense('g0_0'), false);
 
-  // 再次 tick：出 g0_1
+  // 防叠车（阶段 0）：g0_0 已出库停在出车点 (0,3)，会挡住下一辆 g0_1
+  m.tick(1 / 60);
+  assert.equal(g.busy, false, '前车停在出车点，车库不应继续出第二辆');
+  assert.equal(g.remaining, 1);
+  assert.equal(g.queue.length, 1);
+  assert.equal(m.getCar('g0_1')!.state, 'garage');
+  assert.deepEqual(events, []);
+
+  // 把前车 g0_0 停入车位挪走出车点后，下一辆 g0_1 才出库
+  assert.deepEqual(m.handleCarTap('g0_0'), { kind: 'move', carId: 'g0_0', slotIndex: 0 });
+  assert.equal(m.finishCarMove('g0_0'), true);
+  clear(events);
   m.tick(1 / 60);
   assert.equal(g.busy, true);
   assert.equal(g.remaining, 0);
@@ -832,7 +843,7 @@ test('车库：tick 无阻挡出第一辆（位置/朝向/remaining/busy），bu
       payload: { garageId: 'g0', carId: 'g0_1', car: { type: 'Bus', color: 'Pink' }, remaining: 0 },
     },
   ]);
-  // 同车库自己的 dispensing 车不算障碍，但 busy 阻止继续出车
+  // busy 阻止继续出车
   clear(events);
   m.tick(1 / 60);
   assert.deepEqual(events, []);
@@ -849,6 +860,40 @@ test('车库：tick 无阻挡出第一辆（位置/朝向/remaining/busy），bu
   clear(events);
   m.tick(1 / 60);
   assert.deepEqual(events, []);
+});
+
+test('车库防叠车（阶段 0）：同车库 2 车无外部阻挡时不会叠点；前车挪走才出后车且两车不互相 blocked', () => {
+  const m = makeModel(
+    level(80, [car('Sedan', 'Blue', 8, 8, 0)], [
+      { x: 0, z: 0, rotY: 0, cars: [{ type: 'Sedan', color: 'Blue' }, { type: 'Sedan', color: 'Green' }] },
+    ])
+  );
+  m.tick(1 / 60);
+  const a = m.getCar('g0_0')!;
+  const b = m.getCar('g0_1')!;
+  assert.equal(a.state, 'dispensing');
+  m.finishDispense('g0_0');
+  assert.equal(a.state, 'board');
+  assert.equal(b.state, 'garage');
+  // 前车不挪走 → 后车永不出库
+  m.tick(1 / 60);
+  m.tick(1 / 60);
+  assert.equal(b.state, 'garage');
+  assert.equal(m.garages[0].busy, false);
+  assert.equal(m.garages[0].remaining, 1);
+  // 点前车应能正常移动（不再被同位车 blocked）
+  const tapA = m.handleCarTap('g0_0');
+  assert.equal(tapA.kind, 'move');
+  assert.equal(m.finishCarMove('g0_0'), true);
+  m.tick(1 / 60);
+  assert.equal(b.state, 'dispensing');
+  m.finishDispense('g0_1');
+  assert.equal(b.state, 'board');
+  // a 已 parked（不再算障碍）；b 能正常移动，互不阻挡
+  assert.equal(a.state, 'parked');
+  assert.equal(m.handleCarTap('g0_0').kind, 'ignored');
+  const tapB = m.handleCarTap('g0_1');
+  assert.equal(tapB.kind, 'move');
 });
 
 test('车库：前方有 board 车阻挡时不出车，车挪到车位后恢复出车', () => {
@@ -891,7 +936,7 @@ test('车库：障碍距离 > 100 视为道路通畅', () => {
   assert.equal(events.length, 1);
 });
 
-test('车库：别的车库的车会阻挡，本车库自己的车不计入障碍', () => {
+test('车库：别的车库的车会阻挡；挪走后恢复（本车库已出库车也会挡住自己的下一辆）', () => {
   const events = collectEvents();
   const m = makeModel(
     level(11, [car('Sedan', 'Blue', 8, -5, 180)], [

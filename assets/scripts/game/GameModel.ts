@@ -131,8 +131,8 @@ export class GameModel {
     this._isPaused = false;
     this._isSettled = false;
 
-    // 自由车 c0..cN
-    const seatColors: CarColor[] = [];
+    // 自由车 c0..cN：自由车座位颜色仍按原规则整体倒序
+    const freeColors: CarColor[] = [];
     for (let i = 0; i < config.cars.length; i++) {
       const c: CarConfig = config.cars[i];
       const capacity = CAR_SPECS[c.type].seats;
@@ -149,10 +149,11 @@ export class GameModel {
         roleNum: 0,
         capacity,
       });
-      for (let k = 0; k < capacity; k++) seatColors.push(c.color);
+      for (let k = 0; k < capacity; k++) freeColors.push(c.color);
     }
 
-    // 车库 g0.. 及车库内车 g{i}_{j}
+    // 车库 g0.. 及车库内车 g{i}_{j}：车库车座位颜色按“车库顺序 + 车库内出车顺序”正序
+    const garageColors: CarColor[] = [];
     for (let gi = 0; gi < config.garages.length; gi++) {
       const g: GarageConfig = config.garages[gi];
       const id = `g${gi}`;
@@ -183,7 +184,7 @@ export class GameModel {
           roleNum: 0,
           capacity,
         });
-        for (let k = 0; k < capacity; k++) seatColors.push(gc.color);
+        for (let k = 0; k < capacity; k++) garageColors.push(gc.color);
       }
     }
 
@@ -198,8 +199,11 @@ export class GameModel {
       });
     }
 
-    // 乘客队列：按座位颜色序列倒序（最后一个座位的颜色最先到上车点）
-    this._roleQueue = seatColors.slice().reverse();
+    // 乘客队列：
+    // - 自由车块：保持原规则倒序（无车库关卡行为完全不变）
+    // - 车库块：按车库出车顺序（g0 的 car0 → car1 → … → g1 …）正序排在自由车之后
+    //   这样开局先服务已在场上的自由车，随后到达的车库乘客与出车顺序一致
+    this._roleQueue = freeColors.slice().reverse().concat(garageColors);
 
     EventManager.emit(GameEvent.LEVEL_INIT_DONE, {
       levelId: this._levelId,
@@ -303,7 +307,9 @@ export class GameModel {
       let blocked = false;
       for (let i = 0; i < this._cars.length; i++) {
         const o = this._cars[i];
-        if (o.garageId === garage.id) continue;
+        // 只跳过仍在本车库队列里等待出库的车（都在车库坐标）；
+        // 已出库的 dispensing/board 本车库车停在出车点，应作为障碍挡住下一辆，避免同点叠车
+        if (o.garageId === garage.id && o.state === 'garage') continue;
         if (OBSTACLE_STATES.indexOf(o.state) < 0) continue;
         const os = CAR_SPECS[o.type];
         const t = rayVsObb(garage.x, garage.z, gDir.x, gDir.z, {

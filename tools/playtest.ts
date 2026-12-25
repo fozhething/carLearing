@@ -2169,10 +2169,12 @@ export function buildPlaytestReport(options: PlaytestOptions): PlaytestReport {
   );
   if (probes.garageStacking.reproduced) {
     findings.push(
-      `车库同点叠车：${probes.garageStacking.note}。模型 tick 跳过同车库车辆障碍且连续出车到同一出车点，若玩家未及时挪走前一辆车，后续车辆会叠在同一点并互相阻挡（bot 已用“逐辆出车”策略规避；这是规则/体验高风险点，建议后续单独施工修复）。`
+      `车库同点叠车：${probes.garageStacking.note}。同车库连续出车会叠在同一点并互相阻挡（高风险规则问题）。`
     );
   } else {
-    findings.push(`车库同点叠车探针未复现；模型代码中 tick 跳过同车库车辆障碍，仍建议检查多车库连续出车场景。`);
+    findings.push(
+      `车库同点叠车已修复（第十二次施工阶段 0）：tick 只跳过仍在本车库队列里的 garage 车，已出库的 dispensing/board 本车库车会挡住下一辆；合成最小关卡连续 tick 只出一辆、前车挪走后才能出下一辆，探针 reproduced=false（未复现叠车）。`
+    );
   }
   // 各策略总体口径
   const policySummary = options.policies.map((p) => {
@@ -2183,19 +2185,23 @@ export function buildPlaytestReport(options: PlaytestOptions): PlaytestReport {
     return `${p}=${runs ? ((wins / runs) * 100).toFixed(1) : 0}%（有胜局关卡 ${levelWinCount}/${entries.length}）`;
   });
   findings.push(
-    `策略总体：${policySummary.join('，')}；standard 之外 free/tools/full 的差异用于判断广告车位/道具/VIP 依赖，但由于 bot 为启发式，低胜率不等于关卡无解，需结合本报告 98 个 S 级中车辆数/阻挡链/队列倒序等证据人工复核。`
+    `策略总体：${policySummary.join('，')}；standard 之外 free/tools/full 的差异用于判断广告车位/道具/VIP 依赖，但由于 bot 为启发式，低胜率不等于关卡无解，需结合本报告 S 级数量（${gradeDistribution.S || 0} 个）/车辆数/阻挡链等证据人工复核。`
   );
   const allZeroLevels = levelReports.filter(
     (l) => options.policies.every((p) => !l.policies[p] || l.policies[p].winRate === 0)
   );
   if (allZeroLevels.length > 0) {
     findings.push(
-      `所有已测策略均 0 胜的关卡 ${allZeroLevels.length} 个（示例：${allZeroLevels.slice(0, 10).map((l) => 'L' + l.levelId).join(',')}）；这些关卡要么存在规则/关卡设计上的硬门槛（如队首颜色只在队尾车库车、车库被超过可用车位数量的车挡住、队列颜色与阻挡链顺序冲突），要么超出当前 bot 启发式能力，需人工用 trace 抽查。`
+      `所有已测策略均 0 胜的关卡 ${allZeroLevels.length} 个（示例：${allZeroLevels.slice(0, 10).map((l) => 'L' + l.levelId).join(',')}）；这些关卡要么存在规则/关卡设计上的硬门槛（如车库被超过可用车位数量的车挡住、队首颜色/阻挡链顺序冲突、可用车位不足），要么超出当前 bot 启发式能力，需人工用 trace 抽查。`
     );
   }
   if (probes.garageQueueMismatch.levels > 0) {
     findings.push(
-      `队列倒序 vs 车库出车顺序：${probes.garageQueueMismatch.levels}/${probes.garageQueueMismatch.totalWithGarage} 个含车库关卡中，队首颜色前缀超过场上同色车总容量（必须等车库车），而队首颜色来自最后一个车库的队尾车、首个出库车颜色却不同；示例：${probes.garageQueueMismatch.examples.join(' ')}。这使玩家需要先处理大量前置车库车/阻挡，是 standard/free 胜率极低的主要规则/关卡设计风险点（模型 initLevel 把座位颜色整体 reverse，导致最后面的车库车颜色最先到队首）。`
+      `队列倒序 vs 车库出车顺序：${probes.garageQueueMismatch.levels}/${probes.garageQueueMismatch.totalWithGarage} 个含车库关卡中，队首颜色前缀超过场上同色车总容量（必须等车库车），而队首颜色来自最后一个车库的队尾车、首个出库车颜色却不同；示例：${probes.garageQueueMismatch.examples.join(' ')}。`
+    );
+  } else if (probes.garageQueueMismatch.totalWithGarage > 0) {
+    findings.push(
+      `队列顺序已对齐（第十二次施工阶段 1）：${probes.garageQueueMismatch.totalWithGarage} 个含车库关卡中，0 关出现“队首颜色必须等队尾车库车且首个出库车颜色不同”的倒序错配；自由车块仍倒序在前，车库块按出车顺序正序在后。`
     );
   }
   const stuckDetailCounts: Record<string, number> = {};
@@ -2316,7 +2322,7 @@ export function renderMarkdown(report: PlaytestReport): string {
   lines.push(`- 测试时间：${meta.generatedAt}`);
   lines.push(`- 基础随机种子：${meta.seed}；每关每策略仿真次数：${meta.runsPerLevel}；关卡数：${report.levels.length}；总运行次数：${sum.totalRuns}；脚本耗时：${(meta.durationMs / 1000).toFixed(2)}s`);
   lines.push(`- 策略：${meta.policies.map((p) => `\`${p}\`(${POLICY_DESCRIPTIONS[p]})`).join('；')}`);
-  lines.push(`- 解锁时机：${meta.unlockMode}；tick 车库策略：逐辆安全出车（避免同车库多车叠点，见规则体检）`);
+  lines.push(`- 解锁时机：${meta.unlockMode}；车库出车：阶段 0 修复后同车库前车停在出车点会阻挡下一辆（bot 仍保留逐辆安全出车保护）`);
   lines.push(`- 总体胜率：${fmtPct(sum.winRate)}；失败原因分布：${Object.keys(sum.failReasons).length ? Object.entries(sum.failReasons).map(([k, v]) => `${k}:${v}`).join('，') : '无'}`);
   lines.push(`- 不变量违例：${sum.invariantViolations} 条`);
   lines.push('');
