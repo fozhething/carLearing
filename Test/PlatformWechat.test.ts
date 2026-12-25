@@ -8,6 +8,7 @@ import { ConfigLoader } from '../assets/scripts/core/ConfigLoader';
 import { EventManager } from '../assets/scripts/core/EventManager';
 import { UserData } from '../assets/scripts/core/UserData';
 import { GamePage } from '../assets/scripts/layers/GamePage';
+import { AD_UNIT_IDS } from '../assets/scripts/platform/PlatformConfig';
 import { PlatformManager } from '../assets/scripts/platform/PlatformManager';
 import { LayerManager } from '../assets/scripts/ui/LayerManager';
 import { UIID } from '../assets/scripts/ui/GameUIConfig';
@@ -24,6 +25,7 @@ import {
 } from './helpers';
 
 const originalPlatform = (sys as any).platform;
+const ORIG_WECHAT_AD = AD_UNIT_IDS.wechat;
 const origWarn = console.warn;
 let warns: any[] = [];
 let logCap: ReturnType<typeof captureLog>;
@@ -148,6 +150,7 @@ beforeEach(() => {
   warns = [];
   console.warn = (...args: any[]) => warns.push(args);
   logCap = captureLog();
+  AD_UNIT_IDS.wechat = 'test-wechat-rewarded-ad';
 });
 
 afterEach(() => {
@@ -155,6 +158,8 @@ afterEach(() => {
   console.warn = origWarn;
   (sys as any).platform = originalPlatform;
   delete (globalThis as any).wx;
+  AD_UNIT_IDS.wechat = ORIG_WECHAT_AD;
+  PlatformManager.resetForTest();
 });
 
 // ===========================================================================

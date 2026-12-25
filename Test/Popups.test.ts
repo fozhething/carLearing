@@ -270,6 +270,7 @@ test('RevivePage：广告点击埋点、失败 toast 保持、成功复活关闭
   assert.equal(m.status, 'playing');
   assert.equal(m.isPaused, false);
   assert.equal(GamePage.current, gp);
+  assert.ok(logCap.lines.indexOf('[Analytics:Mock] revive_result {"ok":1}') >= 0, '复活成功应上报 revive_result');
 
   // 再次失败 → 关闭复活页进入失败页
   m.settleFail('again');
@@ -305,10 +306,19 @@ test('RefreshPage / SortPage：广告失败保持暂停+toast+埋点；广告成
     assert.ok(logCap.lines.indexOf(`[Analytics:Mock] ad_click {"scene":"${scene}"}`) >= 0);
 
     PlatformManager.instance.setMockResult(true);
+    logCap.lines.length = 0;
     tapButton(popup.node.getChildByPath('btn_bg2'));
     await waitFor(() => !LayerManager.isOpen(uiId), 2000);
     assert.equal(gp.getModel().isPaused, false, `${scene} 广告成功恢复游戏`);
     assert.equal(GamePage.current, gp);
+    assert.ok(
+      logCap.lines.indexOf(`[Analytics:Mock] item_use {"item":"${scene}"}`) >= 0,
+      `${scene} 成功使用应上报 item_use`
+    );
+    assert.ok(
+      logCap.lines.indexOf(`[Analytics:Mock] ad_request {"scene":"${scene}"}`) >= 0,
+      `${scene} 广告应带 scene 上报漏斗`
+    );
 
     // 关闭按钮路径
     tapButton(gp.node.getChildByPath(btnPath));
@@ -338,11 +348,13 @@ test('VipPage：广告失败保持；成功关闭并进入选车状态（保持�
   assert.ok(logCap.lines.indexOf('[Analytics:Mock] ad_click {"scene":"vip"}') >= 0);
 
   PlatformManager.instance.setMockResult(true);
+  logCap.lines.length = 0;
   tapButton(popup.node.getChildByPath('btn_bg2'));
   await waitFor(() => !LayerManager.isOpen(UIID.VipPage), 2000);
   assert.equal(gp.isChoosingVip(), true);
   assert.equal(gp.getNode('chooseTip')!.active, true);
   assert.equal(gp.getModel().isPaused, true, '选车状态保持暂停');
+  assert.ok(logCap.lines.indexOf('[Analytics:Mock] item_use {"item":"vip"}') >= 0, 'VIP 使用成功应上报 item_use');
 
   // 重开当前关重置选车状态后，验证关闭按钮恢复暂停
   await gp.restartLevel();

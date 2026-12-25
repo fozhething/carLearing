@@ -2,11 +2,14 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { sys } from 'cc';
+import { AD_UNIT_IDS } from '../assets/scripts/platform/PlatformConfig';
 import { PlatformManager } from '../assets/scripts/platform/PlatformManager';
 import { UserData } from '../assets/scripts/core/UserData';
 import { resetMock, captureLog, flushPromises } from './helpers';
 
 const originalPlatform = (sys as any).platform;
+const ORIG_WECHAT_AD = AD_UNIT_IDS.wechat;
+const ORIG_DOUYIN_AD = AD_UNIT_IDS.douyin;
 let origWarn: any;
 let logCap: ReturnType<typeof captureLog>;
 
@@ -22,6 +25,8 @@ beforeEach(() => {
   setPlatform('DESKTOP');
   delete (globalThis as any).wx;
   delete (globalThis as any).tt;
+  AD_UNIT_IDS.wechat = 'test-wechat-rewarded-ad';
+  AD_UNIT_IDS.douyin = 'test-douyin-rewarded-ad';
   origWarn = console.warn;
   logCap = captureLog();
 });
@@ -32,6 +37,9 @@ afterEach(() => {
   setPlatform(originalPlatform);
   delete (globalThis as any).wx;
   delete (globalThis as any).tt;
+  AD_UNIT_IDS.wechat = ORIG_WECHAT_AD;
+  AD_UNIT_IDS.douyin = ORIG_DOUYIN_AD;
+  PlatformManager.resetForTest();
 });
 
 test('getBenchmarkLevel：wx/tt getSystemInfoSync().benchmarkLevel；缺失/异常返回 null', () => {
@@ -69,18 +77,33 @@ test('getBenchmarkLevel：wx/tt getSystemInfoSync().benchmarkLevel；缺失/异�
   assert.equal(pm.getBenchmarkLevel(), null);
 });
 
-test('init 默认在非微信平台启用 mockMode', () => {
+test('init：无 wx/tt SDK 默认 Mock；wx 提供 createRewardedVideoAd 时关闭 Mock；显式 mockMode 优先', () => {
   const pm = PlatformManager.instance;
   pm.init();
   assert.equal(pm.mockMode, true);
+  assert.equal(pm.platformKind, 'none');
+
+  // 仅 sys.platform=WECHAT_GAME 但无 wx SDK 时仍应走 Mock
   setPlatform('WECHAT_GAME');
   PlatformManager.resetForTest();
   const pm2 = PlatformManager.instance;
   pm2.init();
-  assert.equal(pm2.mockMode, false);
-  // 显式指定 mockMode 优先
-  pm2.init({ mockMode: true });
   assert.equal(pm2.mockMode, true);
+  assert.equal(pm2.platformKind, 'none');
+
+  (globalThis as any).wx = {
+    createRewardedVideoAd() {
+      return {};
+    },
+  };
+  PlatformManager.resetForTest();
+  const pm3 = PlatformManager.instance;
+  pm3.init();
+  assert.equal(pm3.mockMode, false);
+  assert.equal(pm3.platformKind, 'wechat');
+  // 显式指定 mockMode 优先
+  pm3.init({ mockMode: true });
+  assert.equal(pm3.mockMode, true);
 });
 
 test('Mock 激励视频：默认成功，输出 [PlatformManager:Mock] showVideoAd', () => {
@@ -231,7 +254,7 @@ test('微信激励视频：createRewardedVideoAd 抛异常 → onFail', () => {
 test('微信激励视频：缺少 wx 或 API 不存在 → onFail', () => {
   setPlatform('WECHAT_GAME');
   const pm = PlatformManager.instance;
-  pm.init();
+  pm.init({ mockMode: false });
   let fail = 0;
   pm.showVideoAd(() => {}, () => fail++);
   assert.equal(fail, 1);
@@ -244,6 +267,7 @@ test('微信分享：调用 wx.shareAppMessage({title,query}) 并回调成功', 
   setPlatform('WECHAT_GAME');
   let shared: any = null;
   (globalThis as any).wx = {
+    createRewardedVideoAd() { return {}; },
     shareAppMessage(opts: any) { shared = opts; },
   };
   const pm = PlatformManager.instance;
@@ -258,7 +282,7 @@ test('微信分享：调用 wx.shareAppMessage({title,query}) 并回调成功', 
 test('微信震动：受 UserData.data.vibrate 过滤', () => {
   setPlatform('WECHAT_GAME');
   let vibrated = 0;
-  (globalThis as any).wx = { vibrateShort() { vibrated++; } };
+  (globalThis as any).wx = { createRewardedVideoAd() { return {}; }, vibrateShort() { vibrated++; } };
   const pm = PlatformManager.instance;
   pm.init();
   UserData.setVibrate(false);

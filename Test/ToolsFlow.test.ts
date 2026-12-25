@@ -328,6 +328,12 @@ test('车位解锁：4 号分享成功变空位；5 号广告失败保持锁定�
   assert.equal(slot4.getChildByPath('sprite/park-001')!.active, true);
   assert.equal(lock4.active, false);
   assert.ok(logCap.lines.some((l) => l.indexOf('[PlatformManager:Mock] shareGame') === 0));
+  assert.ok(logCap.lines.indexOf('[Analytics:Mock] share_request {}') >= 0, '分享应上报 share_request');
+  assert.ok(logCap.lines.indexOf('[Analytics:Mock] share_success {}') >= 0, '分享成功应上报 share_success');
+  assert.ok(
+    logCap.lines.indexOf('[Analytics:Mock] parking_unlock {"slot":4,"method":"share"}') >= 0,
+    '分享解锁应上报 parking_unlock'
+  );
 
   // 5 号：广告失败保持锁定并提示
   PlatformManager.instance.setMockResult(false);
@@ -351,6 +357,12 @@ test('车位解锁：4 号分享成功变空位；5 号广告失败保持锁定�
   assert.equal(lock6.active, false);
   assert.ok(logCap.lines.indexOf('[Analytics:Mock] ad_click {"scene":"unlock6"}') >= 0);
   assert.ok(logCap.lines.some((l) => l.indexOf('[PlatformManager:Mock] showVideoAd') === 0));
+  assert.ok(logCap.lines.indexOf('[Analytics:Mock] ad_request {"scene":"unlock6"}') >= 0);
+  assert.ok(logCap.lines.indexOf('[Analytics:Mock] ad_close_complete {"scene":"unlock6"}') >= 0);
+  assert.ok(
+    logCap.lines.indexOf('[Analytics:Mock] parking_unlock {"slot":6,"method":"ad"}') >= 0,
+    '广告解锁应上报 parking_unlock'
+  );
 
   // 已解锁车位再次点击不再弹广告/记埋点
   logCap.lines.length = 0;

@@ -12,6 +12,7 @@ import { UserData } from '../assets/scripts/core/UserData';
 import { ParkingsView } from '../assets/scripts/game/ParkingsView';
 import { RoleLine } from '../assets/scripts/game/RoleLine';
 import { GamePage } from '../assets/scripts/layers/GamePage';
+import { AD_UNIT_IDS } from '../assets/scripts/platform/PlatformConfig';
 import { PlatformManager } from '../assets/scripts/platform/PlatformManager';
 import { LayerManager } from '../assets/scripts/ui/LayerManager';
 import { UIID } from '../assets/scripts/ui/GameUIConfig';
@@ -283,6 +284,8 @@ test('微信广告对象缺少 show()：回调 onFail 不挂起', () => {
   PlatformManager.resetForTest();
   UserData.resetForTest();
   UserData.load();
+  const origWechatAd = AD_UNIT_IDS.wechat;
+  AD_UNIT_IDS.wechat = 'test-wechat-rewarded-ad';
   (sys as any).platform = 'WECHAT_GAME';
   (globalThis as any).wx = {
     createRewardedVideoAd() {
@@ -299,6 +302,7 @@ test('微信广告对象缺少 show()：回调 onFail 不挂起', () => {
     assert.equal(ok, 0);
     assert.equal(fail, 1);
   } finally {
+    AD_UNIT_IDS.wechat = origWechatAd;
     PlatformManager.resetForTest();
     delete (globalThis as any).wx;
   }

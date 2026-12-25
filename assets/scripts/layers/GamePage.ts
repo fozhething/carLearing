@@ -1,6 +1,6 @@
 // 玩法主页面：流程协调器（UI 事件 / 模型事件 / BoardView 表现调度）
 import { _decorator, Camera, find } from 'cc';
-import { AnalyticsMock } from '../platform/AnalyticsMock';
+import { Analytics } from '../platform/Analytics';
 import { AudioManager } from '../core/AudioManager';
 import { ConfigLoader } from '../core/ConfigLoader';
 import { EventManager } from '../core/EventManager';
@@ -183,7 +183,7 @@ export class GamePage extends BaseComp {
       if (!this.isValid || token !== this._enterToken) return false;
     }
 
-    AnalyticsMock.trackStartLevel(levelId);
+    Analytics.trackStartLevel(levelId);
     return true;
   }
 
@@ -277,7 +277,7 @@ export class GamePage extends BaseComp {
     const board = this._board;
     if (board) board.setChoosingVip(false);
     UserData.completeLevel(levelId);
-    AnalyticsMock.trackFinishLevel(levelId, 'win');
+    Analytics.trackFinishLevel(levelId, 'win');
     LayerManager.open(UIID.SuccessPage, { levelId });
     // SuccessPage 展示期间后台预热下一关节点池，点「下一关」时更流畅
     const nextCfg = ConfigLoader.getLevel(UserData.data.level);
@@ -296,7 +296,7 @@ export class GamePage extends BaseComp {
     this._setChooseTip(false);
     const board = this._board;
     if (board) board.setChoosingVip(false);
-    AnalyticsMock.trackFinishLevel(this._levelId, 'fail');
+    Analytics.trackFinishLevel(this._levelId, 'fail');
     LayerManager.open(UIID.RevivePage, { levelId: this._levelId });
   }
 
@@ -392,7 +392,7 @@ export class GamePage extends BaseComp {
       PlatformManager.instance.shareGame(
         () => {
           if (!this.isValid || this._model !== model) return;
-          if (model.unlockParking(4, 'share')) this.setPaused(false);
+          if (this._unlockParkingAndTrack(4, 'share')) this.setPaused(false);
         },
         () => {
           if (!this.isValid || this._model !== model) return;
@@ -400,16 +400,18 @@ export class GamePage extends BaseComp {
         }
       );
     } else if (index === 5 || index === 6) {
-      AnalyticsMock.trackAdClick(index === 5 ? 'unlock5' : 'unlock6');
+      const scene = index === 5 ? 'unlock5' : 'unlock6';
+      Analytics.trackAdClick(scene);
       PlatformManager.instance.showVideoAd(
         () => {
           if (!this.isValid || this._model !== model) return;
-          model.unlockParking(index, 'ad');
+          this._unlockParkingAndTrack(index, 'ad');
         },
         () => {
           if (!this.isValid || this._model !== model) return;
           this.toast('视频播放未完成！');
-        }
+        },
+        { scene }
       );
     }
   }
@@ -496,7 +498,14 @@ export class GamePage extends BaseComp {
   }
 
   unlockParking(index: number, method: 'share' | 'ad'): boolean {
-    return this._model.unlockParking(index, method);
+    return this._unlockParkingAndTrack(index, method);
+  }
+
+  /** 统一走模型解锁并上报 parking_unlock（share/ad） */
+  private _unlockParkingAndTrack(index: number, method: 'share' | 'ad'): boolean {
+    const ok = this._model.unlockParking(index, method);
+    if (ok) Analytics.trackParkingUnlock(index, method);
+    return ok;
   }
 
   getLevelId(): number {
