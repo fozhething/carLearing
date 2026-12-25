@@ -29,3 +29,6 @@ node_modules/
 .DS_Store
 Thumbs.db
 *.log
+
+# 自动游玩测试报告（生成产物）
+reports/
