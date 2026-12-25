@@ -131,12 +131,13 @@ export class GameModel {
     this._isPaused = false;
     this._isSettled = false;
 
-    // 自由车 c0..cN：自由车座位颜色仍按原规则整体倒序
+    // 自由车 c0..cN
+    const freeCars: CarState[] = [];
     const freeColors: CarColor[] = [];
     for (let i = 0; i < config.cars.length; i++) {
       const c: CarConfig = config.cars[i];
       const capacity = CAR_SPECS[c.type].seats;
-      this._addCar({
+      const car: CarState = {
         id: `c${i}`,
         type: c.type,
         color: c.color,
@@ -148,7 +149,9 @@ export class GameModel {
         parkingIndex: -1,
         roleNum: 0,
         capacity,
-      });
+      };
+      this._addCar(car);
+      freeCars.push(car);
       for (let k = 0; k < capacity; k++) freeColors.push(c.color);
     }
 
@@ -200,10 +203,9 @@ export class GameModel {
     }
 
     // 乘客队列：
-    // - 自由车块：保持原规则倒序（无车库关卡行为完全不变）
-    // - 车库块：按车库出车顺序（g0 的 car0 → car1 → … → g1 …）正序排在自由车之后
-    //   这样开局先服务已在场上的自由车，随后到达的车库乘客与出车顺序一致
-    this._roleQueue = freeColors.slice().reverse().concat(garageColors);
+    // - 自由车块：若初始存在被挡自由车，按“可挪走顺序（剥离顺序）”排列；否则沿用原倒序
+    // - 车库块：始终按车库出车顺序（g0 的 car0 → car1 → … → g1 …）正序排在自由车之后
+    this._roleQueue = this._buildInitialRoleQueue(freeCars, freeColors, garageColors);
 
     EventManager.emit(GameEvent.LEVEL_INIT_DONE, {
       levelId: this._levelId,
@@ -215,6 +217,90 @@ export class GameModel {
   private _addCar(car: CarState): void {
     this._cars.push(car);
     this._carMap.set(car.id, car);
+  }
+
+  /**
+   * 初始乘客队列生成（纯规则、确定性）：
+   * - 若所有自由车初始都不被挡（如第 1 关 / 全可动合成关卡），沿用旧规则 freeColors.reverse()；
+   * - 否则按 c0..cN 配置顺序做“剥洋葱”：每次选一辆不被剩余自由车或固定车库车挡住的自由车，
+   *   把它的座位颜色连续放入队首；剩余互锁的车按配置倒序兜底，保证座位/颜色守恒；
+   * - 车库块始终按出车顺序正序排在自由车块之后。
+   */
+  private _buildInitialRoleQueue(
+    freeCars: CarState[],
+    freeColors: CarColor[],
+    garageColors: CarColor[]
+  ): CarColor[] {
+    if (freeCars.length <= 1) {
+      return freeColors.slice().reverse().concat(garageColors);
+    }
+    const garageCars: CarState[] = [];
+    for (let i = 0; i < this._cars.length; i++) {
+      const c = this._cars[i];
+      if (c.garageId !== null) garageCars.push(c);
+    }
+
+    let anyBlocked = false;
+    for (let i = 0; i < freeCars.length; i++) {
+      if (this._isBlockedAtInit(freeCars[i], this._cars)) {
+        anyBlocked = true;
+        break;
+      }
+    }
+    if (!anyBlocked) {
+      return freeColors.slice().reverse().concat(garageColors);
+    }
+
+    const remaining = freeCars.slice();
+    const peelColors: CarColor[] = [];
+    while (remaining.length > 0) {
+      let pick = -1;
+      for (let i = 0; i < remaining.length; i++) {
+        const car = remaining[i];
+        const obstacles: CarState[] = [];
+        for (let j = 0; j < remaining.length; j++) {
+          if (remaining[j] !== car) obstacles.push(remaining[j]);
+        }
+        for (let j = 0; j < garageCars.length; j++) obstacles.push(garageCars[j]);
+        if (!this._isBlockedAtInit(car, obstacles)) {
+          pick = i;
+          break;
+        }
+      }
+      if (pick < 0) break;
+      const picked = remaining.splice(pick, 1)[0];
+      for (let k = 0; k < picked.capacity; k++) peelColors.push(picked.color);
+    }
+    // 极端情况：剩余车形成互相阻挡环，按配置顺序倒序兜底，保证座位数与颜色计数守恒
+    for (let i = remaining.length - 1; i >= 0; i--) {
+      const car = remaining[i];
+      for (let k = 0; k < car.capacity; k++) peelColors.push(car.color);
+    }
+    return peelColors.concat(garageColors);
+  }
+
+  /** 与 handleCarTap 同源的阻挡判定：给定障碍集合中是否有车挡在 car 前方 */
+  private _isBlockedAtInit(car: CarState, obstacles: CarState[]): boolean {
+    const fwd = carForward(car.rotY);
+    const tRoad = rayToBounds(car.x, car.z, fwd.x, fwd.z, ROAD_BOUNDS);
+    for (let i = 0; i < obstacles.length; i++) {
+      const o = obstacles[i];
+      if (!o || o === car) continue;
+      if (OBSTACLE_STATES.indexOf(o.state) < 0) continue;
+      const os = CAR_SPECS[o.type];
+      const t = rayVsObb(car.x, car.z, fwd.x, fwd.z, {
+        x: o.x,
+        z: o.z,
+        halfWidth: os.halfWidth,
+        halfLen: os.halfLen,
+        rotY: o.rotY,
+        colliderCenterZ: os.colliderCenterZ,
+      });
+      if (t !== null && t >= 0 && t < tRoad) {
+        return true;
+      }
+    }
+    return false;
   }
 
   setPaused(paused: boolean): void {

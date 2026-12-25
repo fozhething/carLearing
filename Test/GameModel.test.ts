@@ -194,6 +194,64 @@ test('initLevel：带车库关生成车库车（state=garage）与完整乘客�
   ]);
 });
 
+test('初始队列剥离顺序（B1）：存在被挡自由车时，队首来自当前可挪走的车，颜色计数守恒且车库块在最后', () => {
+  const cfg = level(
+    81,
+    [
+      car('Sedan', 'Red', 10, 0, 0), // c0 可动
+      car('Sedan', 'Blue', 0, 0, 0), // c1 被 c2 挡住
+      car('Sedan', 'Green', 0, 3, 0), // c2 可动
+    ],
+    [{ x: 30, z: 30, rotY: 0, cars: [{ type: 'Sedan', color: 'White' }] }]
+  );
+  const m = makeModel(cfg);
+  // 剥洋葱从 c0 开始找可动：c0 Red → c2 Green → c1 Blue；车库 White 正序在最后
+  assert.deepEqual(m.roleQueue.slice(0, 4), new Array(4).fill('Red'));
+  assert.deepEqual(m.roleQueue.slice(4, 8), new Array(4).fill('Green'));
+  assert.deepEqual(m.roleQueue.slice(8, 12), new Array(4).fill('Blue'));
+  assert.deepEqual(m.roleQueue.slice(12, 16), new Array(4).fill('White'));
+  assert.equal(m.roleQueue.length, 16);
+  // 颜色容量守恒
+  const counts: Record<string, number> = {};
+  for (const c of m.roleQueue) counts[c] = (counts[c] || 0) + 1;
+  assert.deepEqual(counts, { Red: 4, Green: 4, Blue: 4, White: 4 });
+});
+
+test('初始队列剥离顺序（B1）：全部自由车初始可动时保持旧倒序', () => {
+  const cfg = level(82, [
+    car('Sedan', 'Red', 10, 0, 0),
+    car('Sedan', 'Blue', 0, 0, 0),
+    car('Sedan', 'Green', -10, 0, 0),
+  ]);
+  const m = makeModel(cfg);
+  // 旧倒序：Green×4, Blue×4, Red×4
+  assert.deepEqual(m.roleQueue.slice(0, 4), new Array(4).fill('Green'));
+  assert.deepEqual(m.roleQueue.slice(4, 8), new Array(4).fill('Blue'));
+  assert.deepEqual(m.roleQueue.slice(8, 12), new Array(4).fill('Red'));
+});
+
+test('初始队列剥离顺序（B1）：互相阻挡环兜底不丢座位，车库专属关队列=车库正序块', () => {
+  const ring = makeModel(
+    level(83, [
+      car('Sedan', 'Blue', 0, -2, 0), // c0 朝 +z 被 c1 挡
+      car('Sedan', 'Red', 0, 2, 180), // c1 朝 -z 被 c0 挡
+      car('Sedan', 'Green', 10, 0, 0), // c2 可动
+    ])
+  );
+  // c2 先被剥离，剩余 c0/c1 互锁按配置倒序兜底：Green, Red, Blue
+  assert.deepEqual(ring.roleQueue.slice(0, 4), new Array(4).fill('Green'));
+  assert.deepEqual(ring.roleQueue.slice(4, 8), new Array(4).fill('Red'));
+  assert.deepEqual(ring.roleQueue.slice(8, 12), new Array(4).fill('Blue'));
+  assert.equal(ring.roleQueue.length, 12, '互锁环兜底不能丢座位');
+
+  const garageOnly = makeModel(
+    level(84, [], [{ x: 0, z: 0, rotY: 0, cars: [{ type: 'Sedan', color: 'Red' }, { type: 'Bus', color: 'Blue' }] }])
+  );
+  assert.deepEqual(garageOnly.roleQueue.slice(0, 4), new Array(4).fill('Red'));
+  assert.deepEqual(garageOnly.roleQueue.slice(4, 14), new Array(10).fill('Blue'));
+  assert.equal(garageOnly.roleQueue.length, 14);
+});
+
 test('重复 initLevel 完全重置状态（车辆/车位/队列/暂停/结算标记）', () => {
   const cfg = level(1, [car('Sedan', 'Green', 5, 0, 0), car('Sedan', 'Blue', -5, 0, 0)]);
   const events = collectEvents();

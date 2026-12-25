@@ -342,13 +342,17 @@ test('公开方法：setPaused / getLevelId / getModel / unlockParking / beginCh
 test('restartLevel：关闭结算/工具弹窗并重置当前关（车、队列、文案）', async () => {
   const { gp } = await openGame();
   const m = gp.getModel();
-  // c3 为 Red 车（队列倒序后 Red 在最前）
-  assert.equal(m.handleCarTap('c3').kind, 'move');
-  m.finishCarMove('c3');
+  // 找一辆与当前队首同色且可移动的 board 车（剥离顺序下队首颜色随关卡布局变化）
+  const frontColor = m.roleQueue[0];
+  const targetCar = m.cars.find((c) => c.state === 'board' && c.color === frontColor);
+  assert.ok(targetCar, '应存在与队首同色的 board 车');
+  const targetId = targetCar.id;
+  assert.equal(m.handleCarTap(targetId).kind, 'move');
+  m.finishCarMove(targetId);
   const boarded = m.processBoarding();
   assert.equal(boarded.kind, 'boarded');
-  assert.equal(m.getCar('c3')!.state, 'parked');
-  assert.equal(m.getCar('c3')!.roleNum, 1);
+  assert.equal(m.getCar(targetId)!.state, 'parked');
+  assert.equal(m.getCar(targetId)!.roleNum, 1);
 
   await LayerManager.open(UIID.SuccessPage, { levelId: 1 });
   await LayerManager.open(UIID.FailPage, { levelId: 1 });

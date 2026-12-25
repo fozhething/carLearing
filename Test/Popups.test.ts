@@ -160,23 +160,27 @@ test('SettingPage(fromGame=false)：隐藏重开、文案为「确定」；局�
 
   // 局内先制造进度再重开
   const m = gp.getModel();
-  assert.equal(m.handleCarTap('c3').kind, 'move');
-  m.finishCarMove('c3');
+  const frontColor = m.roleQueue[0];
+  const targetCar = m.cars.find((c) => c.state === 'board' && c.color === frontColor);
+  assert.ok(targetCar, '应存在与队首同色的 board 车');
+  const targetId = targetCar.id;
+  assert.equal(m.handleCarTap(targetId).kind, 'move');
+  m.finishCarMove(targetId);
   const boarded = m.processBoarding();
   assert.equal(boarded.kind, 'boarded');
-  assert.equal(m.getCar('c3')!.roleNum, 1);
+  assert.equal(m.getCar(targetId)!.roleNum, 1);
 
   tapButton(gp.node.getChildByPath('btn_setting'));
   await waitFor(() => LayerManager.isOpen(UIID.SettingPage), 2000);
   const sp2 = LayerManager.get(UIID.SettingPage)!;
   assert.equal(sp2.getNode('panel/btn_restart')!.active, true);
   tapButton(sp2.node.getChildByPath('panel/btn_restart'));
-  await waitFor(() => !LayerManager.isOpen(UIID.SettingPage) && m.getCar('c3')!.state === 'board', 3000);
+  await waitFor(() => !LayerManager.isOpen(UIID.SettingPage) && m.getCar(targetId)!.state === 'board', 3000);
   assert.equal(m.status, 'playing');
   assert.equal(m.levelId, 1);
   assert.equal(m.isPaused, false);
   assert.equal(m.roleQueue.length, 24);
-  assert.equal(m.getCar('c3')!.roleNum, 0);
+  assert.equal(m.getCar(targetId)!.roleNum, 0);
   assert.equal(gp.getLevelId(), 1);
   assert.equal(LayerManager.isOpen(UIID.GamePage), true);
 });
