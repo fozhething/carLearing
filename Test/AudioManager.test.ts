@@ -68,6 +68,37 @@ test('toggleBgmOn 关闭时 pause 并持久化，开启时恢复 play（不重�
   assert.equal(StorageManager.getJSON<any>(StorageManager.SAVE_KEY, null).bgmOn, true);
 });
 
+test('onAppHide/onAppShow：切后台暂停 BGM，回前台恢复播放', async () => {
+  await AudioManager.loadClips(['bgm']);
+  AudioManager.playBgm('bgm');
+  assert.equal(source.playCalls, 1);
+
+  AudioManager.onAppHide();
+  assert.equal(source.pauseCalls, 1);
+  assert.equal(source.playing, false);
+
+  AudioManager.onAppShow();
+  assert.equal(source.playCalls, 2);
+  assert.equal(source.playing, true);
+});
+
+test('onAppHide/onAppShow：BGM 关闭时切后台不再暂停，回前台也不播放', async () => {
+  await AudioManager.loadClips(['bgm']);
+  UserData.setBgmOn(false);
+  AudioManager.playBgm('bgm');
+  assert.equal(source.playCalls, 0);
+
+  AudioManager.onAppHide();
+  assert.equal(source.pauseCalls, 0);
+  AudioManager.onAppShow();
+  assert.equal(source.playCalls, 0);
+  assert.equal(viewBgmPausedFlag(), false);
+});
+
+function viewBgmPausedFlag(): boolean {
+  return (AudioManager as any)._bgmPausedByBackground === true;
+}
+
 test('BGM 关闭状态下 playBgm 不播放；开启后恢复播放一次', async () => {
   await AudioManager.loadClips(['bgm']);
   UserData.setBgmOn(false);

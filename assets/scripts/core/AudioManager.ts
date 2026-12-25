@@ -11,6 +11,8 @@ export class AudioManager {
   private static _currentBgm: string | null = null;
   /** 是否因设置关闭而暂停了当前 BGM，用于开启时恢复 play 而不是重播新曲 */
   private static _bgmPausedBySetting = false;
+  /** 是否因切后台/系统音频打断而暂停了 BGM，回前台时恢复 */
+  private static _bgmPausedByBackground = false;
 
   static init(source: AudioSource | null): void {
     AudioManager._source = source;
@@ -72,6 +74,28 @@ export class AudioManager {
     AudioManager._bgmPausedBySetting = false;
   }
 
+  /** 切后台/系统音频打断：暂停 BGM（平台不会替我们暂停，需要自己处理） */
+  static onAppHide(): void {
+    if (AudioManager._bgmPausedByBackground) return;
+    const src = AudioManager._source;
+    if (!src || !AudioManager._currentBgm) return;
+    if (!UserData.data.bgmOn || AudioManager._bgmPausedBySetting) return;
+    src.pause();
+    AudioManager._bgmPausedByBackground = true;
+  }
+
+  /** 回前台/音频打断结束：恢复此前因切后台暂停的 BGM */
+  static onAppShow(): void {
+    if (!AudioManager._bgmPausedByBackground) return;
+    AudioManager._bgmPausedByBackground = false;
+    const src = AudioManager._source;
+    if (!src || !UserData.data.bgmOn) return;
+    const clip = AudioManager._currentBgm ? AudioManager._clips.get(AudioManager._currentBgm) : null;
+    if (clip) src.clip = clip;
+    src.loop = true;
+    src.play();
+  }
+
   static getBgmOn(): boolean {
     return UserData.data.bgmOn;
   }
@@ -127,5 +151,6 @@ export class AudioManager {
     AudioManager._clips.clear();
     AudioManager._currentBgm = null;
     AudioManager._bgmPausedBySetting = false;
+    AudioManager._bgmPausedByBackground = false;
   }
 }

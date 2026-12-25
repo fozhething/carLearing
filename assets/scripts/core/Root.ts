@@ -1,5 +1,5 @@
 // 场景唯一入口（挂在场景 Scene 节点）：初始化基础设施并驱动加载进度 → 打开首页
-import { _decorator, AudioSource, Component, find, game, Label, Node, ProgressBar } from 'cc';
+import { _decorator, AudioSource, Component, find, Game, game, Label, Node, ProgressBar, profiler } from 'cc';
 import { BoardView } from '../game/BoardView';
 import { CAR_COLORS } from '../game/GameTypes';
 import { getQuality, setQualityTier, tierFromBenchmark } from '../game/PerfConfig';
@@ -14,12 +14,19 @@ import { AudioManager } from './AudioManager';
 import { ConfigLoader } from './ConfigLoader';
 import { UserData } from './UserData';
 
-const { ccclass } = _decorator;
+const { ccclass, property } = _decorator;
 
 const START_BUNDLES = ['Audio', 'UI', 'CarColorsCharacter', 'CarColorsCars'];
 
 @ccclass('Root')
 export class Root extends Component {
+  /** 构建调试开关：勾选后，本次构建包启动时显示 Cocos 性能面板（FPS/DrawCall/GFX Texture Mem 等）；发布前请取消勾选 */
+  @property({
+    displayName: '显示性能面板（调试）',
+    tooltip: '勾选后，构建出的包启动时会显示 Cocos 性能面板（FPS、DrawCall、GFX Texture Mem 等）；仅调试/验收用，发布前请取消勾选',
+  })
+  debugShowProfiler = false;
+
   private _loadingNode: Node | null = null;
   private _loadingLayer: LoadingLayer | null = null;
   private _progressBar: ProgressBar | null = null;
@@ -27,6 +34,7 @@ export class Root extends Component {
   private _started = false;
   private _bootstrapped = false;
   private _gmScheduled = false;
+  private _appLifecycleBound = false;
 
   onLoad(): void {
     this._collectRefs();
@@ -53,6 +61,13 @@ export class Root extends Component {
     if (this._started) return;
     this._started = true;
     this._collectRefs();
+    if (this.debugShowProfiler && profiler && typeof profiler.showStats === 'function') {
+      try {
+        profiler.showStats();
+      } catch (e) {
+        // 性能面板只用于调试，失败不影响游戏启动
+      }
+    }
     // 启动时按设备 benchmarkLevel 选画质档（低端机降角色同屏上限/帧率）
     try {
       setQualityTier(tierFromBenchmark(PlatformManager.instance.getBenchmarkLevel()));
@@ -63,6 +78,7 @@ export class Root extends Component {
     UserData.load();
     PlatformManager.instance.init();
     AudioManager.init(this.node.addComponent(AudioSource) as AudioSource);
+    this._bindAppLifecycle();
     LayerManager.init(find('UI'));
     if (this._loadingLayer) this._loadingLayer.show();
     else if (this._loadingNode) this._loadingNode.active = true;
@@ -82,6 +98,26 @@ export class Root extends Component {
       this._applyProgress(0, '资源加载失败');
       if (this._loadingText) this._loadingText.string = '资源加载失败';
       LayerManager.toast('资源加载失败，请重启');
+    }
+  }
+
+  /** 绑定切后台/回前台与系统音频打断：暂停/恢复 BGM（小游戏平台不会自动替游戏暂停音频） */
+  private _bindAppLifecycle(): void {
+    if (this._appLifecycleBound) return;
+    this._appLifecycleBound = true;
+    const g: any = game as any;
+    if (g && typeof g.on === 'function') {
+      g.on(Game.EVENT_HIDE, AudioManager.onAppHide);
+      g.on(Game.EVENT_SHOW, AudioManager.onAppShow);
+    }
+    const sdk: any = (globalThis as any).wx || (globalThis as any).tt;
+    if (sdk) {
+      try {
+        if (typeof sdk.onAudioInterruptionBegin === 'function') sdk.onAudioInterruptionBegin(AudioManager.onAppHide);
+        if (typeof sdk.onAudioInterruptionEnd === 'function') sdk.onAudioInterruptionEnd(AudioManager.onAppShow);
+      } catch (e) {
+        // 平台不支持音频打断事件时忽略
+      }
     }
   }
 

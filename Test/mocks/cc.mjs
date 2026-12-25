@@ -7,6 +7,7 @@
 // ---------------------------------------------------------------------------
 const storageMap = new Map();
 const inputListeners = new Map();
+const gameListeners = new Map();
 
 export const __mock = {
   /** @type {Map<string, {name:string, assets: Map<string, any>, loads: Array<{path:string,type:any}>}>} */
@@ -27,6 +28,9 @@ export const __mock = {
   log: [],
   /** @type {Array<any>} Label3D 等创建的 mesh 记录（测试用） */
   createdMeshes: [],
+  /** Cocos 性能面板（profiler）开关与调用次数（测试用） */
+  profilerShowing: false,
+  profilerShowCalls: 0,
   /** 推进组件定时器（测试用）：dt 秒；返回本次触发的回调次数 */
   advanceTime(dt = 0) {
     let fired = 0;
@@ -69,7 +73,10 @@ export const __mock = {
     this.timers.length = 0;
     this.log.length = 0;
     this.createdMeshes.length = 0;
+    this.profilerShowing = false;
+    this.profilerShowCalls = 0;
     inputListeners.clear();
+    gameListeners.clear();
   },
   setScene(root) {
     this.scene = root;
@@ -1194,7 +1201,44 @@ export const director = {
   addPersistRootNode() {},
   removePersistRootNode() {},
 };
-export const game = { frameRate: 60, deltaTime: 1 / 60 };
+export class Game {
+  static EVENT_HIDE = 'game_on_hide';
+  static EVENT_SHOW = 'game_on_show';
+}
+
+export const game = {
+  frameRate: 60,
+  deltaTime: 1 / 60,
+  on(event, cb) {
+    if (typeof cb !== 'function') return;
+    const list = gameListeners.get(event) || [];
+    if (list.indexOf(cb) < 0) list.push(cb);
+    gameListeners.set(event, list);
+  },
+  off(event, cb) {
+    const list = gameListeners.get(event);
+    if (!list) return;
+    const i = list.indexOf(cb);
+    if (i >= 0) list.splice(i, 1);
+  },
+  emit(event, ...args) {
+    const list = (gameListeners.get(event) || []).slice();
+    list.forEach((cb) => cb(...args));
+  },
+};
+
+export const profiler = {
+  showStats() {
+    __mock.profilerShowing = true;
+    __mock.profilerShowCalls++;
+  },
+  hideStats() {
+    __mock.profilerShowing = false;
+  },
+  isShowingStats() {
+    return !!__mock.profilerShowing;
+  },
+};
 
 export const utils = {
   MeshUtils: {
@@ -1272,6 +1316,8 @@ export default {
   sys,
   director,
   game,
+  Game,
+  profiler,
   find,
   isValid,
 };

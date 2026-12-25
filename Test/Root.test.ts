@@ -245,3 +245,39 @@ test('资源加载失败：console.error、文案改为「资源加载失败」�
     .map((c: any) => c.getChildByPath('bg/Label').getComponent(Label).string);
   assert.ok(toastTexts.indexOf('资源加载失败，请重启') >= 0, `实际 toast: ${toastTexts.join(',')}`);
 });
+
+test('性能面板开关：默认关闭不调用 profiler.showStats', async () => {
+  const { root } = setupWithRoot();
+  assert.equal(root.debugShowProfiler, false);
+  root.start();
+  await waitFor(() => LayerManager.isOpen(UIID.HomePage), 3000);
+  assert.equal(getMock().profilerShowCalls, 0);
+  assert.equal(getMock().profilerShowing, false);
+});
+
+test('性能面板开关：勾选后启动时调用 profiler.showStats 显示面板', async () => {
+  const { root } = setupWithRoot();
+  root.debugShowProfiler = true;
+  root.start();
+  await waitFor(() => LayerManager.isOpen(UIID.HomePage), 3000);
+  assert.equal(getMock().profilerShowCalls, 1);
+  assert.equal(getMock().profilerShowing, true);
+});
+
+test('切后台/回前台：Root 绑定 game hide/show，暂停并恢复 BGM', async () => {
+  const { sceneNode, root } = setupWithRoot();
+  root.start();
+  await waitFor(() => LayerManager.isOpen(UIID.HomePage), 3000);
+  const src: any = sceneNode.getComponent(AudioSource);
+  assert.equal(src.playing, true);
+  const pauseBefore = src.pauseCalls;
+  const playBefore = src.playCalls;
+
+  (game as any).emit('game_on_hide');
+  assert.equal(src.playing, false);
+  assert.equal(src.pauseCalls, pauseBefore + 1);
+
+  (game as any).emit('game_on_show');
+  assert.equal(src.playing, true);
+  assert.equal(src.playCalls, playBefore + 1);
+});
