@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { Node, SkeletalAnimation } from 'cc';
 import { AssetsManager } from '../assets/scripts/core/AssetsManager';
 import { CarColor } from '../assets/scripts/game/GameTypes';
-import { RoleLine } from '../assets/scripts/game/RoleLine';
+import { RoleLine, ROLE_WALK_SPEED } from '../assets/scripts/game/RoleLine';
 import { RoleView } from '../assets/scripts/game/RoleView';
 import { installDefaultBundleLoader, resetMock } from './helpers';
 
@@ -236,6 +236,30 @@ test('走位动画联动：移动时播放 Run（walk），到达停下后切换
 function ViewStatus(v: RoleView): string {
   return v.status;
 }
+
+test('未传 speed 时使用默认走位速度 ROLE_WALK_SPEED（12）：队首按 L 形路径更快到位', () => {
+  assert.equal(ROLE_WALK_SPEED, 12);
+  const root = new Node('Roles');
+  const ready: number[] = [];
+  const line = new RoleLine({
+    rolesRoot: root,
+    spawnRole: () => new Node('role'),
+    onFrontReady: () => ready.push(1),
+  });
+  line.sync(['Blue']);
+  const front = line.getFrontNode()!;
+  // 出生 (-10,-6)，1s 走 12：先沿 +z 走 6.2 到 z=0.2，剩余 5.8 沿 +x → x=-4.2
+  line.update(1);
+  const p = front.getPosition();
+  assert.ok(Math.abs(p.z - 0.2) < 1e-6, `z=${p.z}`);
+  assert.ok(Math.abs(p.x + 4.2) < 1e-6, `x=${p.x}`);
+  assert.equal(ready.length, 0);
+  // 再 1s（剩余 4.2）到达上车点 (0,0,0.2) 并通知一次
+  line.update(1);
+  assert.ok(Math.abs(front.getPosition().x) < 1e-6 && Math.abs(front.getPosition().z - 0.2) < 1e-6);
+  assert.equal(ready.length, 1);
+  line.clear();
+});
 
 test('sync 支持自定义 maxVisible；空队列 update 无副作用', () => {
   const { line, ready } = makeLine(undefined, 2);

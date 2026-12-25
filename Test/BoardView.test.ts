@@ -251,12 +251,12 @@ test('演员到达上车点：BoardView.tick 驱动 RoleLine（从第一个门�
   assert.equal(spy.roleReady, 0);
   const front = scene.getChildByName('Roles')!.children[0];
   assert.equal(front.getPosition().x, -10, '角色应从第一个门内 (x=-10) 出现');
-  board.tick(2);
-  assert.equal(spy.roleReady, 0, '2s 尚不足以走完门列 + 前排（默认速度 8，还差 0.2）');
-  approx(front.getPosition().z, 0.2, 1e-5); // 先沿门列走到 z=0.2
-  approx(front.getPosition().x, -0.2, 1e-5); // 剩余 9.8 已沿 +x 走到 x=-0.2
+  board.tick(1.2);
+  assert.equal(spy.roleReady, 0, '1.2s 尚不足以走完门列 + 前排（默认速度 12，还差 0.15s）');
+  approx(front.getPosition().z, 0.2, 1e-4); // 先沿门列走到 z=0.2
+  approx(front.getPosition().x, -1.8, 1e-4); // 剩余 8.2 已沿 +x 走到 x=-1.8
   assert.equal(front.eulerAngles.y, 90, '进入前排后转向 +x');
-  board.tick(3);
+  board.tick(0.2);
   assert.equal(spy.roleReady, 1);
   assert.equal(board.isRoleFrontReady(), true);
   const p = front.getPosition();

@@ -11,8 +11,8 @@ const { ccclass } = _decorator;
 export const DISPENSE_START_OFFSET = -0.45; // 起点在车库内（负方向，被车库模型遮住）
 export const DISPENSE_MOUTH_OFFSET = 0.9; // 车身探出车库口的位置
 export const DISPENSE_TARGET_OFFSET = 7; // 与 GameModel.tick 的出车距离一致
-export const DISPENSE_EMERGE_DURATION = 0.18; // 出库段：由慢到快
-export const DISPENSE_DRIVE_DURATION = 0.42; // 驶出段：由快到慢停稳
+export const DISPENSE_EMERGE_DURATION = 0.14; // 出库段：由慢到快
+export const DISPENSE_DRIVE_DURATION = 0.3; // 驶出段：由快到慢停稳
 
 @ccclass('GarageView')
 export class GarageView extends Component {

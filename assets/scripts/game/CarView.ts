@@ -8,17 +8,17 @@ import { RoleView } from './RoleView';
 
 const { ccclass } = _decorator;
 
-export const MOVE_SPEED = 16; // 世界单位/秒（可调）
-export const MOVE_MIN_DURATION = 0.16;
-export const MOVE_MAX_DURATION = 0.55;
-export const EXIT_SPEED = 18;
-export const EXIT_MIN_DURATION = 0.35;
-export const EXIT_MAX_DURATION = 0.8;
-const SIT_DURATION = 0.2;
+export const MOVE_SPEED = 22; // 世界单位/秒（可调）
+export const MOVE_MIN_DURATION = 0.12;
+export const MOVE_MAX_DURATION = 0.4;
+export const EXIT_SPEED = 24;
+export const EXIT_MIN_DURATION = 0.24;
+export const EXIT_MAX_DURATION = 0.55;
+const SIT_DURATION = 0.14;
 /** 每段起步时快速转到行进方向的时长（不拖到整段末尾才转完） */
-export const TURN_DURATION = 0.09;
+export const TURN_DURATION = 0.07;
 /** 最后一段末尾快速转到落位朝向的时长（到达终点时已经转好，不在停稳后滞留原地转） */
-export const FINAL_TURN_DURATION = 0.1;
+export const FINAL_TURN_DURATION = 0.08;
 
 export type CarMovePoint = Vec3 & { rotY?: number };
 export interface CarMoveOptions {

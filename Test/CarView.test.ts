@@ -190,15 +190,22 @@ test('playMove：按路点移动世界坐标，结束后回调', async () => {
 });
 
 test('durationFor：按距离计算时长并 clamp 到 [min,max]', () => {
-  assert.equal(MOVE_SPEED, 16);
-  assert.equal(MOVE_MIN_DURATION, 0.16);
-  assert.equal(MOVE_MAX_DURATION, 0.55);
-  assert.equal(durationFor(0, MOVE_SPEED, MOVE_MIN_DURATION, MOVE_MAX_DURATION), 0.16);
-  assert.equal(durationFor(1, MOVE_SPEED, MOVE_MIN_DURATION, MOVE_MAX_DURATION), 0.16, '极短距离取下限');
-  approx(durationFor(5, MOVE_SPEED, MOVE_MIN_DURATION, MOVE_MAX_DURATION), 5 / 16);
-  assert.equal(durationFor(100, MOVE_SPEED, MOVE_MIN_DURATION, MOVE_MAX_DURATION), 0.55, '长距离取上限');
-  assert.equal(durationFor(0, EXIT_SPEED, EXIT_MIN_DURATION, EXIT_MAX_DURATION), 0.35);
-  assert.equal(durationFor(30, EXIT_SPEED, EXIT_MIN_DURATION, EXIT_MAX_DURATION), 0.8);
+  assert.equal(MOVE_SPEED, 22);
+  assert.equal(MOVE_MIN_DURATION, 0.12);
+  assert.equal(MOVE_MAX_DURATION, 0.4);
+  assert.equal(EXIT_SPEED, 24);
+  assert.equal(EXIT_MIN_DURATION, 0.24);
+  assert.equal(EXIT_MAX_DURATION, 0.55);
+  // 转向窗口必须落在最短位移段内，避免极短路段“到点还在转”
+  assert.ok(TURN_DURATION > 0 && TURN_DURATION <= MOVE_MIN_DURATION);
+  assert.ok(FINAL_TURN_DURATION > 0 && FINAL_TURN_DURATION <= MOVE_MIN_DURATION);
+  assert.ok(MOVE_MIN_DURATION < MOVE_MAX_DURATION && EXIT_MIN_DURATION < EXIT_MAX_DURATION);
+  assert.equal(durationFor(0, MOVE_SPEED, MOVE_MIN_DURATION, MOVE_MAX_DURATION), 0.12);
+  assert.equal(durationFor(1, MOVE_SPEED, MOVE_MIN_DURATION, MOVE_MAX_DURATION), 0.12, '极短距离取下限');
+  approx(durationFor(5, MOVE_SPEED, MOVE_MIN_DURATION, MOVE_MAX_DURATION), 5 / 22);
+  assert.equal(durationFor(100, MOVE_SPEED, MOVE_MIN_DURATION, MOVE_MAX_DURATION), 0.4, '长距离取上限');
+  assert.equal(durationFor(0, EXIT_SPEED, EXIT_MIN_DURATION, EXIT_MAX_DURATION), 0.24);
+  assert.equal(durationFor(30, EXIT_SPEED, EXIT_MIN_DURATION, EXIT_MAX_DURATION), 0.55);
 });
 
 test('playMove / playExit：长距离段不再是固定 0.2/0.4，按时长 clamp 生成；finalRotY 与路点 rotY 生效', async () => {

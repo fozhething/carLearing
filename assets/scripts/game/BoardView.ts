@@ -20,7 +20,7 @@ import { AssetsManager } from '../core/AssetsManager';
 import { CAR_SPECS } from './CarSpecs';
 import { CarArrowOverlay } from './CarArrowOverlay';
 import { CarView } from './CarView';
-import { CarMovePoint } from './CarView';
+import { CarMovePoint, EXIT_MAX_DURATION, EXIT_MIN_DURATION, EXIT_SPEED, durationFor } from './CarView';
 import { GarageView } from './GarageView';
 import { LEVEL_ORIGIN, PARKING_GROUND_Y, PARKING_ROT_Y } from './GameConstants';
 import { getQuality } from './PerfConfig';
@@ -777,7 +777,7 @@ export class BoardView extends Component {
     const heli = this._helicopterRoot;
     const carWp = node.getWorldPosition();
     const heliDist = Math.hypot(land.x - carWp.x, land.y - carWp.y, land.z - carWp.z);
-    const heliDur = Math.min(0.8, Math.max(0.35, heliDist / 18));
+    const heliDur = durationFor(heliDist, EXIT_SPEED, EXIT_MIN_DURATION, EXIT_MAX_DURATION);
     if (heli) {
       heli.active = true;
       const home = heli.getWorldPosition();

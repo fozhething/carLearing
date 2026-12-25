@@ -26,6 +26,8 @@ const BIRTH_Z_BASE = -6;
 const BIRTH_Z_STEP = 2;
 const EPS = 1e-4;
 const ROW_ROT_Y = 90;
+/** 乘客走位默认速度（单位/秒）；传 options.speed 可覆盖 */
+export const ROLE_WALK_SPEED = 12;
 
 export class RoleLine {
   private _root: Node | null = null;
@@ -36,14 +38,14 @@ export class RoleLine {
   private _views: RoleView[] = [];
   private _frontReady = false;
   private _frontNotified = false;
-  private _speed = 8;
+  private _speed = ROLE_WALK_SPEED;
 
   constructor(options: RoleLineOptions) {
     this._root = options.rolesRoot;
     this._spawn = options.spawnRole;
     this._onFrontReady = options.onFrontReady || null;
     this._recycle = options.recycleRole || null;
-    this._speed = options.speed && options.speed > 0 ? options.speed : 8;
+    this._speed = options.speed && options.speed > 0 ? options.speed : ROLE_WALK_SPEED;
   }
 
   get count(): number {
