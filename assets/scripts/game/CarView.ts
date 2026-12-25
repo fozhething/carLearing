@@ -15,8 +15,10 @@ export const EXIT_SPEED = 18;
 export const EXIT_MIN_DURATION = 0.35;
 export const EXIT_MAX_DURATION = 0.8;
 const SIT_DURATION = 0.2;
-/** 到达终点后原地回正到落位朝向的时长（不参与位移，避免行进中车头与运动方向不一致） */
-export const ALIGN_DURATION = 0.12;
+/** 每段起步时快速转到行进方向的时长（不拖到整段末尾才转完） */
+export const TURN_DURATION = 0.09;
+/** 最后一段末尾快速转到落位朝向的时长（到达终点时已经转好，不在停稳后滞留原地转） */
+export const FINAL_TURN_DURATION = 0.1;
 
 export type CarMovePoint = Vec3 & { rotY?: number };
 export interface CarMoveOptions {
@@ -145,9 +147,11 @@ export class CarView extends Component {
   }
 
   /**
-   * 按路点依次移动到目标（世界坐标，路点可带 rotY 指定该段目标朝向），每段按距离计算时长；
-   * 所有位移段的朝向都严格跟随位移方向/路点 rotY，保证车头与运动方向一致；
-   * options.finalRotY（或直接传 number）只在到达终点后追加一段原地回正（不产生位移），用于落位姿态。
+   * 按路点依次移动到目标（世界坐标，路点可带 rotY 指定该段目标朝向），每段按距离计算时长。
+   * 转向节奏：
+   * - 每段起步后 TURN_DURATION（约 0.09s）内快速转到该段行进方向并保持，避免车快到/到了还在慢慢转；
+   * - 最后一段若传 finalRotY（落位朝向），在到达前的 FINAL_TURN_DURATION（约 0.1s）内提前转到落位朝向，
+   *   到达终点时姿态已就位，不再停稳后原地滞留旋转。
    */
   playMove(
     points: CarMovePoint[],
@@ -174,43 +178,62 @@ export class CarView extends Component {
     const wp = node.getWorldPosition();
     let prev = new Vec3(wp.x, wp.y, wp.z);
     let tw: any = tween(node);
+    let lastTargetRot = curRot;
     for (let i = 0; i < pts.length; i++) {
       const p = pts[i];
       const dx = p.x - prev.x;
       const dy = p.y - prev.y;
       const dz = p.z - prev.z;
       const dist = Math.hypot(dx, dy, dz);
-      const baseRot = curRot;
-      let rotY = curRot;
+      const dur = durationFor(dist, MOVE_SPEED, MOVE_MIN_DURATION, MOVE_MAX_DURATION);
+      const startRot = curRot;
+      let moveRot = startRot;
       if (typeof p.rotY === 'number' && isFinite(p.rotY)) {
-        rotY = nearestAngle(baseRot, p.rotY);
+        moveRot = nearestAngle(startRot, p.rotY);
       } else if (dx * dx + dz * dz > 1e-8) {
         const heading = (Math.atan2(dx, dz) * 180) / Math.PI;
-        rotY = nearestAngle(baseRot, heading);
+        moveRot = nearestAngle(startRot, heading);
       }
-      curRot = rotY;
-      const dur = durationFor(dist, MOVE_SPEED, MOVE_MIN_DURATION, MOVE_MAX_DURATION);
-      tw = tw.to(
-        dur,
-        { worldPosition: new Vec3(p.x, p.y, p.z), eulerAngles: new Vec3(0, rotY, 0) },
-        { easing: 'sineInOut' }
-      );
+      const moveDelta = moveRot - startRot;
+      const isLast = i === pts.length - 1;
+      const useFinal = isLast && typeof finalRotY === 'number' && isFinite(finalRotY);
+      let endRot = moveRot;
+      let finalDelta = 0;
+      let finalStartRatio = 1;
+      if (useFinal) {
+        endRot = nearestAngle(moveRot, finalRotY as number);
+        finalDelta = endRot - moveRot;
+        // 最后段：在到达前约 FINAL_TURN_DURATION 时间内完成落位转向
+        finalStartRatio = 1 - FINAL_TURN_DURATION / Math.max(dur, 1e-3);
+        if (finalStartRatio < 0) finalStartRatio = 0;
+      }
+      // 每段起步快速转向：TURN_DURATION（不超过整段时长）；若与末尾落位转向重叠，则收紧起步转向区间
+      let turnRatio = Math.min(1, TURN_DURATION / Math.max(dur, 1e-3));
+      if (useFinal) turnRatio = Math.min(turnRatio, Math.max(0.05, finalStartRatio));
+      const opts = {
+        easing: 'sineInOut',
+        onUpdate: (targetObj: any, ratio?: number) => {
+          const r = typeof ratio === 'number' ? Math.max(0, Math.min(1, ratio)) : 1;
+          if (useFinal && r >= finalStartRatio) {
+            const p2 = Math.min(1, (r - finalStartRatio) / Math.max(1e-6, 1 - finalStartRatio));
+            const e2 = 1 - (1 - p2) * (1 - p2);
+            node.setRotationFromEuler(0, moveRot + finalDelta * e2, 0);
+            return;
+          }
+          const p1 = Math.min(1, r / Math.max(turnRatio, 1e-6));
+          const e1 = 1 - (1 - p1) * (1 - p1);
+          node.setRotationFromEuler(0, startRot + moveDelta * e1, 0);
+          void targetObj;
+        },
+      };
+      // 只 tween 位置，旋转统一由 onUpdate 控制，避免旋转拖到整段末尾且不受属性更新顺序影响
+      tw = tw.to(dur, { worldPosition: new Vec3(p.x, p.y, p.z) }, opts);
+      curRot = endRot;
+      lastTargetRot = endRot;
       prev = new Vec3(p.x, p.y, p.z);
     }
-    // 到达终点后原地回正到落位朝向（无位移，避免行进中车头与运动方向不一致/横着滑进车位）
-    if (typeof finalRotY === 'number' && isFinite(finalRotY)) {
-      const aligned = nearestAngle(curRot, finalRotY);
-      let diff = Math.abs(aligned - curRot) % 360;
-      if (diff > 180) diff = 360 - diff;
-      if (diff > 0.5) {
-        tw = tw.to(
-          ALIGN_DURATION,
-          { eulerAngles: new Vec3(0, aligned, 0) },
-          { easing: 'sineOut' }
-        );
-      }
-    }
     tw.call(() => {
+      if (node && node.isValid) node.setRotationFromEuler(0, lastTargetRot, 0);
       if (onDone) onDone();
     }).start();
   }

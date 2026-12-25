@@ -4,14 +4,15 @@ import assert from 'node:assert/strict';
 import { find, instantiate, MeshRenderer, Node, SkeletalAnimation, Vec3 } from 'cc';
 import { AssetsManager } from '../assets/scripts/core/AssetsManager';
 import {
-  ALIGN_DURATION,
   CarView,
   EXIT_MAX_DURATION,
   EXIT_MIN_DURATION,
   EXIT_SPEED,
+  FINAL_TURN_DURATION,
   MOVE_MAX_DURATION,
   MOVE_MIN_DURATION,
   MOVE_SPEED,
+  TURN_DURATION,
   durationFor,
 } from '../assets/scripts/game/CarView';
 import { CAR_SPECS } from '../assets/scripts/game/CarSpecs';
@@ -212,31 +213,33 @@ test('playMove / playExit：长距离段不再是固定 0.2/0.4，按时长 clam
   view.playMove([p1, new Vec3(wp.x + 20, wp.y, wp.z + 5)], () => done++, { finalRotY: -30 });
   const tw = mock.tweenQueue[0];
   const tos = tw._actions.filter((a: any) => a.type === 'to');
+  assert.equal(tos.length, 2, '只有两段位移，不再有停稳后的额外旋转段');
   const moves = tos.filter((a: any) => a.props && a.props.worldPosition);
-  const aligns = tos.filter((a: any) => a.props && !a.props.worldPosition && a.props.eulerAngles);
-  assert.equal(moves.length, 2, '两段位移');
-  assert.equal(aligns.length, 1, '到达终点后原地回正一段');
   const d1 = durationFor(Math.hypot(3, 0, 0), MOVE_SPEED, MOVE_MIN_DURATION, MOVE_MAX_DURATION);
   const d2 = durationFor(Math.hypot(17, 0, 5), MOVE_SPEED, MOVE_MIN_DURATION, MOVE_MAX_DURATION);
   approx(moves[0].duration, d1);
   approx(moves[1].duration, d2);
-  approx(moves[0].props.eulerAngles.y, 90, 0.001, '路点 rotY=90 应生效');
   assert.ok(moves[1].duration > moves[0].duration, '距离更长的段时长应更长');
-  // 位移段朝向严格跟随运动方向（第二段 dx=17,dz=5），不再提前扭成 -30
+  // 每段起步后快速转向：在很短时间内（TURN_DURATION 内）就应基本转到位
+  moves[0].opts.onUpdate(node, Math.min(1, TURN_DURATION / moves[0].duration));
+  approx(node.eulerAngles.y, 90, 0.001, '第一段应在起步 TURN_DURATION 内转到路点 rotY=90');
+  // 第二段：位移行进方向 dx=17,dz=5 → heading2；中途保持 heading2，最后一段末尾才提前转到落位 -30
   const heading2 = (Math.atan2(17, 5) * 180) / Math.PI;
-  approx(moves[1].props.eulerAngles.y, heading2, 0.001, '行进中车头朝向应等于运动方向');
-  // 原地回正段无位移、时长为 ALIGN_DURATION，终值与原朝向 -30 等价（可能表示为 330，走最短旋转方向）
-  approx(aligns[0].duration, ALIGN_DURATION);
-  const alignDiff = Math.abs((((aligns[0].props.eulerAngles.y - -30) % 360) + 540) % 360 - 180);
-  assert.ok(alignDiff < 0.001, `回正目标应与 -30 等价，实际 ${aligns[0].props.eulerAngles.y}`);
+  moves[1].opts.onUpdate(node, 0.5);
+  approx(node.eulerAngles.y, heading2, 0.001, '行进中车头朝向应等于运动方向');
+  // 到达前 FINAL_TURN_DURATION 窗口内快速转到落位朝向；ratio=1 时已经是 -30 等价角
+  moves[1].opts.onUpdate(node, 1);
+  const endDiff = Math.abs((((node.eulerAngles.y - -30) % 360) + 540) % 360 - 180);
+  assert.ok(endDiff < 0.001, `到达时朝向应已转到 -30 等价，实际 ${node.eulerAngles.y}`);
+  assert.ok(FINAL_TURN_DURATION > 0 && FINAL_TURN_DURATION <= 0.12);
   mock.flushTweens();
   assert.equal(done, 1);
   approx(node.getWorldPosition().x, wp.x + 20);
-  const endDiff = Math.abs((((node.eulerAngles.y - -30) % 360) + 540) % 360 - 180);
-  assert.ok(endDiff < 0.001, `最终朝向应与 -30 等价，实际 ${node.eulerAngles.y}`);
+  const finalDiff = Math.abs((((node.eulerAngles.y - -30) % 360) + 540) % 360 - 180);
+  assert.ok(finalDiff < 0.001, `最终朝向应与 -30 等价，实际 ${node.eulerAngles.y}`);
 });
 
-test('车头与运动方向一致：所有位移段 eulerAngles.y = 位移方向（或路点 rotY），回正段不位移', async () => {
+test('车头与运动方向一致且转向快：每段起步很快转到位并保持，末尾提前转向落位，无停稳后旋转段', async () => {
   const { node, view } = await makeCar('Sedan', 'Blue');
   node.setPosition(0, 0, 0);
   const mock = getMock();
@@ -250,23 +253,34 @@ test('车头与运动方向一致：所有位移段 eulerAngles.y = 位移方向
   view.playMove(pts, () => {}, { finalRotY: -30 });
   const tw = mock.tweenQueue[0];
   const actions = tw._actions.filter((a: any) => a.type === 'to');
+  assert.equal(actions.length, 3, '三段全是位移段，无额外原地旋转段');
   let px = start.x;
   let pz = start.z;
-  for (const act of actions) {
-    if (act.props && act.props.worldPosition) {
-      const wp = act.props.worldPosition;
-      const dx = wp.x - px;
-      const dz = wp.z - pz;
-      const heading = (Math.atan2(dx, dz) * 180) / Math.PI;
-      let diff = Math.abs(((act.props.eulerAngles.y - heading) % 360 + 540) % 360 - 180);
-      assert.ok(diff < 0.01, `位移段朝向 ${act.props.eulerAngles.y} 应与运动方向 ${heading} 一致`);
-      px = wp.x;
-      pz = wp.z;
-    } else if (act.props && act.props.eulerAngles) {
-      // 回正段不包含位移属性
-      assert.equal(act.props.worldPosition, undefined);
+  for (let i = 0; i < actions.length; i++) {
+    const act = actions[i];
+    assert.ok(act.props && act.props.worldPosition, 'to 段应只 tween 位移，旋转由 onUpdate 控制');
+    const wp = act.props.worldPosition;
+    const dx = wp.x - px;
+    const dz = wp.z - pz;
+    const heading = (Math.atan2(dx, dz) * 180) / Math.PI;
+    // 在起步转向时长结束后，车头应已转到本段运动方向
+    const fastRatio = Math.min(1, TURN_DURATION / act.duration);
+    act.opts.onUpdate(node, fastRatio);
+    const moveHeading = i === actions.length - 1 ? heading : heading;
+    let diff = Math.abs(((node.eulerAngles.y - moveHeading) % 360 + 540) % 360 - 180);
+    // 最后一段末尾会提前转向 finalRotY；用中途比例检查行进中方向一致
+    if (i === actions.length - 1) {
+      act.opts.onUpdate(node, 0.5);
+      diff = Math.abs(((node.eulerAngles.y - heading) % 360 + 540) % 360 - 180);
     }
+    assert.ok(diff < 0.01, `第 ${i + 1} 段车头朝向 ${node.eulerAngles.y} 应与运动方向 ${heading} 一致`);
+    px = wp.x;
+    pz = wp.z;
   }
+  // 最后一段末尾（到达前 FINAL_TURN_DURATION 内）已经转到落位朝向
+  actions[actions.length - 1].opts.onUpdate(node, 1);
+  const diffEndBefore = Math.abs((((node.eulerAngles.y - -30) % 360) + 540) % 360 - 180);
+  assert.ok(diffEndBefore < 0.001, `到达终点时朝向应已接近/等于 -30 等价，实际 ${node.eulerAngles.y}`);
   mock.flushTweens();
   const diffEnd = Math.abs((((node.eulerAngles.y - -30) % 360) + 540) % 360 - 180);
   assert.ok(diffEnd < 0.001, `最终朝向应与 -30 等价，实际 ${node.eulerAngles.y}`);
@@ -280,15 +294,18 @@ test('playExit：位移段朝向与行驶方向一致（车位→马路行进方
   let done = 0;
   view.playExit(() => done++);
   const tw = mock.tweenQueue[0];
-  const moves = tw._actions.filter((a: any) => a.type === 'to' && a.props && a.props.worldPosition);
-  assert.equal(moves.length, 2, '离场两段位移：到马路 + 沿马路开出画面');
-  // 第一段从车位到马路：世界 dz>0，运动方向朝向 0°
-  approx(moves[0].props.eulerAngles.y, 0, 0.01);
-  // 第二段沿马路向右：朝向 90°
-  approx(moves[1].props.eulerAngles.y, 90, 0.01);
+  const tos = tw._actions.filter((a: any) => a.type === 'to');
+  assert.equal(tos.length, 2, '离场两段位移：到马路 + 沿马路开出画面（无额外旋转段）');
+  // 第一段从车位到马路：世界 dz>0，运动方向朝向 0°；起步快速转到 0°
+  tos[0].opts.onUpdate(node, Math.min(1, TURN_DURATION / tos[0].duration));
+  approx(node.eulerAngles.y, 0, 0.01);
+  // 第二段沿马路向右：快速转到 90°（不拖到末尾）
+  tos[1].opts.onUpdate(node, Math.min(1, TURN_DURATION / tos[1].duration));
+  approx(node.eulerAngles.y, 90, 0.01);
   mock.flushTweens();
   assert.equal(done, 1);
   approx(node.getWorldPosition().x, 12.5, 1e-4);
+  approx(node.eulerAngles.y, 90, 0.01);
 });
 
 test('playExit：按“车位→马路→就近侧开出画面”路线移动并回调（右/左终点）', async () => {

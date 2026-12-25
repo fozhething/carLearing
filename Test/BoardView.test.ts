@@ -310,11 +310,8 @@ test('playMoveToParking（新路线）：方向接近目标时近乎直线，先
   board.playMoveToParking('c0', 0, () => done++);
   const tw = mock.tweenQueue[0];
   const tos = tw._actions.filter((a: any) => a.type === 'to');
+  assert.equal(tos.length, 2, '直接路线只有两段位移：到马路入口 + 驶入车位（无停稳后旋转段）');
   const moves = tos.filter((a: any) => a.props && a.props.worldPosition);
-  const aligns = tos.filter((a: any) => a.props && !a.props.worldPosition && a.props.eulerAngles);
-  // Levels 局部：车 (0,0) 朝 -z，0 号车位 local (5,-15.653)，入口 (5,-11.4) → 世界 z=15-11.4=3.6
-  assert.equal(moves.length, 2, '直接路线应只有两段位移：到马路入口 + 驶入车位');
-  assert.equal(aligns.length, 1, '停稳后原地回正到 -30°');
   approx(moves[0].props.worldPosition.x, 5);
   approx(moves[0].props.worldPosition.z, -11.4 + 15);
   approx(moves[1].props.worldPosition.x, 5);
@@ -322,10 +319,16 @@ test('playMoveToParking（新路线）：方向接近目标时近乎直线，先
   // 位移段车头朝向 = 实际位移方向（第一段从车到入口；第二段入口→车位朝 -z = 180°）
   const carStart = board.getCarNode('c0')!.getWorldPosition();
   const h1 = (Math.atan2(moves[0].props.worldPosition.x - carStart.x, moves[0].props.worldPosition.z - carStart.z) * 180) / Math.PI;
-  approx(moves[0].props.eulerAngles.y, h1, 0.001);
-  approx(moves[1].props.eulerAngles.y, 180, 0.001);
-  const alignDiff = Math.abs((((aligns[0].props.eulerAngles.y - -30) % 360) + 540) % 360 - 180);
-  assert.ok(alignDiff < 0.001, `原地回正目标应与 -30 等价，实际 ${aligns[0].props.eulerAngles.y}`);
+  // 手动推进到各段起步转向结束时刻，检查朝向前置到位
+  const cnt = board.getCarNode('c0')!;
+  moves[0].opts.onUpdate(cnt, 1);
+  approx(cnt.eulerAngles.y, h1, 0.001);
+  moves[1].opts.onUpdate(cnt, 0.5);
+  approx(cnt.eulerAngles.y, 180, 0.001);
+  // 最后一段末尾提前转向落位：到达时已转到 -30 等价角
+  moves[1].opts.onUpdate(cnt, 1);
+  const alignDiff = Math.abs((((cnt.eulerAngles.y - -30) % 360) + 540) % 360 - 180);
+  assert.ok(alignDiff < 0.001, `到达时朝向应与 -30 等价，实际 ${cnt.eulerAngles.y}`);
   mock.flushTweens();
   assert.equal(done, 1);
   const node = board.getCarNode('c0')!;
