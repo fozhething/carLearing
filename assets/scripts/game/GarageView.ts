@@ -7,7 +7,12 @@ import { Label3D } from './Label3D';
 
 const { ccclass } = _decorator;
 
-const DISPENSE_DURATION = 0.5;
+// 出车动画参数（局部坐标，单位与世界一致；可在预览中微调起点/门口偏移）
+export const DISPENSE_START_OFFSET = -0.45; // 起点在车库内（负方向，被车库模型遮住）
+export const DISPENSE_MOUTH_OFFSET = 0.9; // 车身探出车库口的位置
+export const DISPENSE_TARGET_OFFSET = 7; // 与 GameModel.tick 的出车距离一致
+export const DISPENSE_EMERGE_DURATION = 0.18; // 出库段：由慢到快
+export const DISPENSE_DRIVE_DURATION = 0.42; // 驶出段：由快到慢停稳
 
 @ccclass('GarageView')
 export class GarageView extends Component {
@@ -58,8 +63,9 @@ export class GarageView extends Component {
   }
 
   /**
-   * 出车动画：车从车库内脱离到父节点（保持世界坐标）→ 飞向「车库世界坐标 + forward * 7」，
-   * 车体转向 rotY + 180，结束后回调 onDone。
+   * 出车动画：车挂到父节点（Levels 局部坐标）→ 从车库内部/门口分段驶向
+   * 「车库局部坐标 + forward * 7」；车体转向 rotY + 180，结束后回调 onDone。
+   * 起点先藏在车库模型内（active 最后才打开），避免“先在车库中心闪现再飞出去”。
    */
   playDispense(carNode: Node | null, onDone?: () => void): void {
     if (!carNode || !carNode.isValid) {
@@ -67,15 +73,27 @@ export class GarageView extends Component {
       return;
     }
     const parent = this.node.parent;
-    if (parent && carNode.parent !== parent) carNode.setParent(parent, true);
-    carNode.active = true;
+    if (parent && carNode.parent !== parent) carNode.setParent(parent, false);
+    const gp = this.node.position;
     const rotY = this.node.eulerAngles.y;
-    carNode.setRotationFromEuler(0, normalizeDeg(rotY + 180), 0);
-    const gp = this.node.getWorldPosition();
     const dir = garageForward(rotY);
-    const target = new Vec3(gp.x + dir.x * 7, 0.1, gp.z + dir.z * 7);
+    const start = new Vec3(
+      gp.x + dir.x * DISPENSE_START_OFFSET,
+      gp.y,
+      gp.z + dir.z * DISPENSE_START_OFFSET
+    );
+    const mouth = new Vec3(gp.x + dir.x * DISPENSE_MOUTH_OFFSET, gp.y, gp.z + dir.z * DISPENSE_MOUTH_OFFSET);
+    const target = new Vec3(
+      gp.x + dir.x * DISPENSE_TARGET_OFFSET,
+      gp.y,
+      gp.z + dir.z * DISPENSE_TARGET_OFFSET
+    );
+    carNode.setPosition(start);
+    carNode.setRotationFromEuler(0, normalizeDeg(rotY + 180), 0);
+    carNode.active = true;
     tween(carNode)
-      .to(DISPENSE_DURATION, { worldPosition: target }, { easing: 'quadOut' })
+      .to(DISPENSE_EMERGE_DURATION, { position: mouth }, { easing: 'quadIn' })
+      .to(DISPENSE_DRIVE_DURATION, { position: target }, { easing: 'quadOut' })
       .call(() => {
         if (onDone) onDone();
       })

@@ -30,6 +30,7 @@ export class GamePage extends BaseComp {
   private _paused = false;
   private _winHandled = false;
   private _failHandled = false;
+  private _building = false;
 
   // -------------------------------------------------------------------------
   // 生命周期
@@ -68,6 +69,7 @@ export class GamePage extends BaseComp {
     this._paused = false;
     this._winHandled = false;
     this._failHandled = false;
+    this._building = false;
     const board = this._board;
     if (board && board.isValid) board.clearLevel();
   }
@@ -142,7 +144,8 @@ export class GamePage extends BaseComp {
   }
 
   update(dt: number): void {
-    this._model.tick(dt);
+    // 进关构建（等待预制体/场景节点）期间不推进模型，避免车库在表现层尚未建好前提前出车
+    if (!this._building) this._model.tick(dt);
     const board = this._board;
     if (board && board.isValid) board.tick(dt);
   }
@@ -174,13 +177,19 @@ export class GamePage extends BaseComp {
     this._setChooseTip(false);
     if (board) board.setChoosingVip(false);
 
-    this._model.initLevel(cfg);
-    this.setLabel('leveltext', `第${levelId}关`);
-    this.setPaused(false);
+    this._building = true;
+    try {
+      this._model.initLevel(cfg);
+      this.setLabel('leveltext', `第${levelId}关`);
+      this.setPaused(false);
 
-    if (board) {
-      await board.buildLevel(cfg, this._model, this._boardCallbacks());
-      if (!this.isValid || token !== this._enterToken) return false;
+      if (board) {
+        await board.buildLevel(cfg, this._model, this._boardCallbacks());
+        if (!this.isValid || token !== this._enterToken) return false;
+      }
+    } finally {
+      // 仅当没有新的 enterLevel 接管时才清除，避免旧请求把新请求的构建标记清掉
+      if (this._enterToken === token) this._building = false;
     }
 
     Analytics.trackStartLevel(levelId);

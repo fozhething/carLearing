@@ -113,6 +113,41 @@ test('打开 GamePage(level=1)：leveltext 显示第1关、模型初始化、cho
   assert.ok(logCap.lines.some((l) => l.indexOf('[Analytics:Mock] level_start') === 0));
 });
 
+test('A0：进关构建期间 update 不推进模型（不会提前出车），构建完成后才出车', async () => {
+  const garageLevel = {
+    levelId: 1,
+    cars: [{ type: 'Sedan', color: 'Blue', x: 8, z: 8, rotY: 0 }],
+    garages: [{ x: 0, z: 0, rotY: 0, cars: [{ type: 'Sedan', color: 'Blue' }] }],
+  };
+  await setup([garageLevel]);
+  const gp = (await LayerManager.open(UIID.GamePage, { level: 1 })) as GamePage;
+  const board = gp.getBoard()!;
+  const model = gp.getModel();
+
+  let release: (() => void) | null = null;
+  const origBuild = board.buildLevel.bind(board);
+  (board as any).buildLevel = () =>
+    new Promise<void>((resolve) => {
+      release = resolve;
+    });
+  try {
+    const p = gp.enterLevel(1);
+    assert.equal(model.getCar('g0_0')!.state, 'garage');
+    gp.update(0.016);
+    gp.update(0.016);
+    assert.equal(model.getCar('g0_0')!.state, 'garage', 'buildLevel 尚未完成时不应 tick 出车');
+    assert.equal(model.garages[0].busy, false);
+    assert.ok(release);
+    release!();
+    await p;
+    // 构建完成后恢复正常 tick：车库射线无阻挡 → 出车（mock tween 同步完成 → board）
+    gp.update(0.016);
+    assert.equal(model.getCar('g0_0')!.state, 'board');
+  } finally {
+    (board as any).buildLevel = origBuild;
+  }
+});
+
 test('不传 level 时使用存档当前关；显式 level 优先于存档', async () => {
   const { src } = await setup();
   UserData.completeLevel(1); // 当前可玩关卡 -> 2

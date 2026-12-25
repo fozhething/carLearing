@@ -3,7 +3,7 @@ import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { find, instantiate, MeshRenderer, Node, SkeletalAnimation, Vec3 } from 'cc';
 import { AssetsManager } from '../assets/scripts/core/AssetsManager';
-import { CarView } from '../assets/scripts/game/CarView';
+import { CarView, durationFor } from '../assets/scripts/game/CarView';
 import { CAR_SPECS } from '../assets/scripts/game/CarSpecs';
 import { CarState } from '../assets/scripts/game/GameModel';
 import { CarColor, CarType } from '../assets/scripts/game/GameTypes';
@@ -176,6 +176,56 @@ test('playMove：按路点移动世界坐标，结束后回调', async () => {
   let emptyDone = 0;
   view.playMove([], () => emptyDone++);
   assert.equal(emptyDone, 1);
+});
+
+test('durationFor：按距离计算时长并 clamp 到 [min,max]', () => {
+  assert.equal(durationFor(0, 18, 0.16, 0.5), 0.16);
+  assert.equal(durationFor(1, 18, 0.16, 0.5), 0.16, '极短距离取下限');
+  approx(durationFor(5, 18, 0.16, 0.5), 5 / 18);
+  assert.equal(durationFor(100, 18, 0.16, 0.5), 0.5, '长距离取上限');
+  assert.equal(durationFor(0, 18, 0.35, 0.8), 0.35);
+  assert.equal(durationFor(30, 18, 0.35, 0.8), 0.8);
+});
+
+test('playMove / playExit：长距离段不再是固定 0.2/0.4，按时长 clamp 生成；finalRotY 提前转向落位', async () => {
+  const { node, view } = await makeCar('Sedan', 'Blue');
+  node.setPosition(0, 0, 0);
+  const mock = getMock();
+  mock.tweenManual = true;
+  const wp = node.getWorldPosition();
+  let done = 0;
+  view.playMove(
+    [new Vec3(wp.x + 3, wp.y, wp.z), new Vec3(wp.x + 20, wp.y, wp.z + 5)],
+    () => done++,
+    -30
+  );
+  const tw = mock.tweenQueue[0];
+  const tos = tw._actions.filter((a: any) => a.type === 'to');
+  assert.equal(tos.length, 2);
+  const d1 = durationFor(Math.hypot(3, 0, 0), 18, 0.16, 0.5);
+  const d2 = durationFor(Math.hypot(17, 0, 5), 18, 0.16, 0.5);
+  approx(tos[0].duration, d1);
+  approx(tos[1].duration, d2);
+  assert.ok(tos[1].duration > tos[0].duration, '距离更长的段时长应更长');
+  approx(tos[1].props.eulerAngles.y, -30, 0.001);
+  mock.flushTweens();
+  assert.equal(done, 1);
+  approx(node.getWorldPosition().x, wp.x + 20);
+  approx(node.eulerAngles.y, -30);
+
+  // playExit 同样按距离计算（从当前位置到 rightPoint 约 31 距离 → clamp 到 0.8）
+  mock.tweenManual = true;
+  let exitDone = 0;
+  view.playExit(() => exitDone++);
+  const exitTw = mock.tweenQueue[0];
+  const exitTo = exitTw._actions.find((a: any) => a.type === 'to');
+  const target = find('Scene/grounds/physicRoodTop/rightPoint')!.getWorldPosition();
+  const cur = node.getWorldPosition();
+  const expected = durationFor(Math.hypot(target.x - cur.x, target.y - cur.y, target.z - cur.z), 18, 0.35, 0.8);
+  approx(exitTo.duration, expected);
+  assert.ok(exitTo.duration > 0.4, '远距离离场应长于旧的固定 0.4s');
+  mock.flushTweens();
+  assert.equal(exitDone, 1);
 });
 
 test('playExit：开往道路右侧终点并回调', async () => {

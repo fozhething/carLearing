@@ -684,16 +684,20 @@ export class BoardView extends Component {
     points.push(new Vec3(anchor.x, PARKING_GROUND_Y, anchor.z));
 
     this._animating = true;
-    entry.view.playMove(points, () => {
-      // 过期构建（切关/重开/关闭）的回调直接丢弃，避免污染新关卡
-      if (token !== this._buildToken) return;
-      this._animating = false;
-      if (this._parkingsView.getSlotNode(slotIndex)) {
-        this._parkingsView.addCarNode(slotIndex, node);
-      }
-      if (entry.view && entry.view.node) entry.view.setParkedVisual();
-      if (this.node && this.node.isValid && onDone) onDone();
-    });
+    entry.view.playMove(
+      points,
+      () => {
+        // 过期构建（切关/重开/关闭）的回调直接丢弃，避免污染新关卡
+        if (token !== this._buildToken) return;
+        this._animating = false;
+        if (this._parkingsView.getSlotNode(slotIndex)) {
+          this._parkingsView.addCarNode(slotIndex, node);
+        }
+        if (entry.view && entry.view.node) entry.view.setParkedVisual();
+        if (this.node && this.node.isValid && onDone) onDone();
+      },
+      PARKING_ROT_Y
+    );
   }
 
   playBoardRole(carId: string, seatIndex: number, onDone?: () => void): void {
@@ -738,7 +742,6 @@ export class BoardView extends Component {
       if (onDone) onDone();
       return;
     }
-    entry.node.active = true;
     gv.playDispense(entry.node, () => {
       if (token !== this._buildToken) return;
       if (this.node && this.node.isValid && onDone) onDone();
@@ -756,12 +759,15 @@ export class BoardView extends Component {
     const target = this._parkingsView.getAnchorWorldPos(7);
     const land = new Vec3(target.x, PARKING_GROUND_Y, target.z);
     const heli = this._helicopterRoot;
+    const carWp = node.getWorldPosition();
+    const heliDist = Math.hypot(land.x - carWp.x, land.y - carWp.y, land.z - carWp.z);
+    const heliDur = Math.min(0.8, Math.max(0.35, heliDist / 18));
     if (heli) {
       heli.active = true;
       const home = heli.getWorldPosition();
       tween(heli)
-        .to(0.2, { worldPosition: node.getWorldPosition() }, { easing: 'sineInOut' })
-        .to(0.2, { worldPosition: new Vec3(land.x, land.y + 1, land.z) }, { easing: 'sineInOut' })
+        .to(heliDur * 0.5, { worldPosition: carWp }, { easing: 'sineInOut' })
+        .to(heliDur * 0.5, { worldPosition: new Vec3(land.x, land.y + 1, land.z) }, { easing: 'sineInOut' })
         .call(() => {
           if (heli && heli.isValid) {
             heli.setWorldPosition(home.x, home.y, home.z);
@@ -772,7 +778,7 @@ export class BoardView extends Component {
     }
     this._animating = true;
     tween(node)
-      .to(0.4, { worldPosition: land }, { easing: 'sineInOut' })
+      .to(heliDur, { worldPosition: land }, { easing: 'sineInOut' })
       .call(() => {
         if (token !== this._buildToken) return;
         this._animating = false;

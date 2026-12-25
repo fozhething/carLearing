@@ -7,9 +7,20 @@ import { RoleView } from './RoleView';
 
 const { ccclass } = _decorator;
 
-const MOVE_SEGMENT_DURATION = 0.2;
-const EXIT_DURATION = 0.4;
+const MOVE_SPEED = 18; // 世界单位/秒
+const MOVE_MIN_DURATION = 0.16;
+const MOVE_MAX_DURATION = 0.5;
+const EXIT_SPEED = 18;
+const EXIT_MIN_DURATION = 0.35;
+const EXIT_MAX_DURATION = 0.8;
 const SIT_DURATION = 0.2;
+
+/** 按距离计算动画时长并 clamp 到 [min,max]（避免长距离段用固定短时长显得瞬移） */
+export function durationFor(distance: number, speed: number, min: number, max: number): number {
+  if (!(distance > 0)) return min;
+  if (!(speed > 0)) return max;
+  return Math.min(max, Math.max(min, distance / speed));
+}
 
 /** 把目标角度归一到离当前角度最近的等价角，避免 tween 绕远路旋转 */
 function nearestAngle(from: number, to: number): number {
@@ -125,8 +136,11 @@ export class CarView extends Component {
       .start();
   }
 
-  /** 按路点依次移动到目标（世界坐标），每段平滑缓动并转向路点方向，结束后回调 onDone */
-  playMove(points: Vec3[], onDone?: () => void): void {
+  /**
+   * 按路点依次移动到目标（世界坐标），每段按距离计算时长、平滑缓动并转向路点方向；
+   * finalRotY 可选（最后一站车位传 PARKING_ROT_Y），让最后一段提前转到落位朝向，避免入位瞬间急转。
+   */
+  playMove(points: Vec3[], onDone?: () => void, finalRotY?: number): void {
     if (!this.node || !this.node.isValid) {
       if (onDone) onDone();
       return;
@@ -144,15 +158,23 @@ export class CarView extends Component {
     for (let i = 0; i < pts.length; i++) {
       const p = pts[i];
       const dx = p.x - prev.x;
+      const dy = p.y - prev.y;
       const dz = p.z - prev.z;
+      const dist = Math.hypot(dx, dy, dz);
+      const baseRot = curRot;
       let rotY = curRot;
       if (dx * dx + dz * dz > 1e-8) {
         const heading = (Math.atan2(dx, dz) * 180) / Math.PI;
-        rotY = nearestAngle(curRot, heading);
-        curRot = rotY;
+        rotY = nearestAngle(baseRot, heading);
       }
+      const isLast = i === pts.length - 1;
+      if (isLast && typeof finalRotY === 'number' && isFinite(finalRotY)) {
+        rotY = nearestAngle(baseRot, finalRotY);
+      }
+      curRot = rotY;
+      const dur = durationFor(dist, MOVE_SPEED, MOVE_MIN_DURATION, MOVE_MAX_DURATION);
       tw = tw.to(
-        MOVE_SEGMENT_DURATION,
+        dur,
         { worldPosition: new Vec3(p.x, p.y, p.z), eulerAngles: new Vec3(0, rotY, 0) },
         { easing: 'sineInOut' }
       );
@@ -163,7 +185,7 @@ export class CarView extends Component {
     }).start();
   }
 
-  /** 离场：转向道路右侧终点并加速驶离，结束后回调 onDone */
+  /** 离场：转向道路右侧终点并加速驶离（时长按距离计算），结束后回调 onDone */
   playExit(onDone?: () => void): void {
     if (!this.node || !this.node.isValid) {
       if (onDone) onDone();
@@ -174,14 +196,17 @@ export class CarView extends Component {
     const node = this.node;
     const wp = node.getWorldPosition();
     const dx = target.x - wp.x;
+    const dy = target.y - wp.y;
     const dz = target.z - wp.z;
+    const dist = Math.hypot(dx, dy, dz);
     const rotY =
       dx * dx + dz * dz > 1e-8
         ? nearestAngle(node.eulerAngles.y, (Math.atan2(dx, dz) * 180) / Math.PI)
         : node.eulerAngles.y;
+    const dur = durationFor(dist, EXIT_SPEED, EXIT_MIN_DURATION, EXIT_MAX_DURATION);
     tween(node)
       .to(
-        EXIT_DURATION,
+        dur,
         { worldPosition: new Vec3(target.x, target.y, target.z), eulerAngles: new Vec3(0, rotY, 0) },
         { easing: 'quadIn' }
       )

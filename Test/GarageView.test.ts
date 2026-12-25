@@ -3,11 +3,18 @@ import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { instantiate, Node } from 'cc';
 import { AssetsManager } from '../assets/scripts/core/AssetsManager';
-import { GarageView } from '../assets/scripts/game/GarageView';
+import {
+  DISPENSE_DRIVE_DURATION,
+  DISPENSE_EMERGE_DURATION,
+  DISPENSE_MOUTH_OFFSET,
+  DISPENSE_START_OFFSET,
+  DISPENSE_TARGET_OFFSET,
+  GarageView,
+} from '../assets/scripts/game/GarageView';
 import { GarageState } from '../assets/scripts/game/GameModel';
 import { Label3D } from '../assets/scripts/game/Label3D';
 import { GarageCarConfig } from '../assets/scripts/game/GameTypes';
-import { installDefaultBundleLoader, resetMock } from './helpers';
+import { getMock, installDefaultBundleLoader, resetMock } from './helpers';
 
 const origWarn = console.warn;
 
@@ -114,6 +121,39 @@ test('playDispense：车脱离车库父节点（保持层级为 Levels）、飞�
   approx(wp.y, 0.1);
   approx(wp.z, 18);
   approx(carNode.eulerAngles.y, 180);
+});
+
+test('playDispense：分段动画从车库内起点 → 车库口 → +7 停稳，使用 Levels 局部坐标且 quadIn→quadOut', async () => {
+  const { levels, node, view } = await makeGarage();
+  view.init(garageState(), (cfg) => new Node(`${cfg.type}_${cfg.color}`));
+  const cars = node.getChildByName('cars')!;
+  const carNode = cars.children[0];
+
+  const mock = getMock();
+  mock.tweenManual = true;
+  let done = 0;
+  view.playDispense(carNode, () => done++);
+  assert.equal(done, 0, '手动 tween 模式尚未完成');
+  assert.equal(carNode.parent, levels);
+  assert.equal(carNode.active, true, '设置好起点后再激活，避免闪到旧位置');
+  // 起点：车库局部 (0,0,10) + dir(0,-1)*START(-0.45) => z=10.45；世界 z=15+10.45
+  approx(carNode.getPosition().z, node.position.z + -1 * DISPENSE_START_OFFSET);
+  approx(carNode.getWorldPosition().z, 15 + node.position.z + -1 * DISPENSE_START_OFFSET);
+
+  const tw = mock.tweenQueue[0];
+  const tos = tw._actions.filter((a: any) => a.type === 'to');
+  assert.equal(tos.length, 2, '出车应为两段：出库段 + 驶出段');
+  approx(tos[0].duration, DISPENSE_EMERGE_DURATION);
+  approx(tos[1].duration, DISPENSE_DRIVE_DURATION);
+  assert.equal(tos[0].opts.easing, 'quadIn');
+  assert.equal(tos[1].opts.easing, 'quadOut');
+  approx(tos[0].props.position.z, node.position.z + -1 * DISPENSE_MOUTH_OFFSET);
+  approx(tos[1].props.position.z, node.position.z + -1 * DISPENSE_TARGET_OFFSET);
+
+  mock.flushTweens();
+  assert.equal(done, 1);
+  approx(carNode.getPosition().z, node.position.z + -1 * DISPENSE_TARGET_OFFSET);
+  approx(carNode.getWorldPosition().z, 18);
 });
 
 test('playDispense：rotY=90 时出车方向为 -x（终点 x = 车库世界 x - 7），朝向北向 270', async () => {
